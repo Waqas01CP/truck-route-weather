@@ -23,10 +23,11 @@ from .bands import Conditions, Level, assess_conditions
 from .forecast import ForecastUnavailable, HourlyForecast, Reading, reading_at
 from .geometry import Checkpoint
 
-# Comparison steps for ranking.
-MILES_STEP = 0.01
-AVERAGE_RISK_STEP = 0.001
-TRAVEL_TIME_STEP_S = 1.0
+# Comparison steps for ranking: values equal to within a step tie, and the
+# next preference decides.
+MILES_STEP = 0.001
+AVERAGE_RISK_STEP = 0.0001
+TRAVEL_TIME_STEP_S = 0.1
 
 
 @dataclass(frozen=True)

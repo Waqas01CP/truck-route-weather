@@ -47,21 +47,43 @@ class EachKeyDecides(unittest.TestCase):
 
 
 class TiesFallThrough(unittest.TestCase):
-    def test_severe_miles_equal_to_the_hundredth_fall_through_to_high(self):
-        # 10.004 and 10.001 are the same to 0.01 mile; High miles then decide.
-        a = route(severe=10.004, high=1)
+    """Comparison precision: miles to 0.001, average risk to 0.0001, travel time to 0.1 s."""
+
+    def test_severe_miles_equal_to_the_thousandth_fall_through_to_high(self):
+        # 10.0004 and 10.0001 are the same to 0.001 mile; High miles then decide.
+        a = route(severe=10.0004, high=1)
+        b = route(severe=10.0001, high=2)
+        self.assertEqual(rank_routes([a, b]).order, (0, 1))
+
+    def test_severe_miles_differing_by_a_thousandth_decide(self):
+        a = route(severe=10.002, high=1)
         b = route(severe=10.001, high=2)
+        self.assertEqual(rank_routes([a, b]).order, (1, 0))
+
+    def test_high_miles_equal_to_the_thousandth_fall_through_to_average(self):
+        a = route(high=5.0004, average=0.5)
+        b = route(high=5.0001, average=0.6)
         self.assertEqual(rank_routes([a, b]).order, (0, 1))
 
-    def test_average_equal_to_the_thousandth_falls_through_to_time(self):
-        a = route(average=1.0004, time_s=3000)
+    def test_average_equal_to_the_ten_thousandth_falls_through_to_time(self):
+        a = route(average=1.00004, time_s=3000)
+        b = route(average=1.00001, time_s=3500)
+        self.assertEqual(rank_routes([a, b]).order, (0, 1))
+
+    def test_average_differing_by_a_ten_thousandth_decides(self):
+        a = route(average=1.0002, time_s=3000)
         b = route(average=1.0001, time_s=3500)
+        self.assertEqual(rank_routes([a, b]).order, (1, 0))
+
+    def test_travel_time_equal_to_the_tenth_of_a_second_keeps_provider_order(self):
+        a = route(time_s=3600.04)
+        b = route(time_s=3600.01)
         self.assertEqual(rank_routes([a, b]).order, (0, 1))
 
-    def test_travel_time_equal_to_the_second_keeps_provider_order(self):
-        a = route(time_s=3600.4)
+    def test_travel_time_differing_by_a_tenth_of_a_second_decides(self):
+        a = route(time_s=3600.2)
         b = route(time_s=3600.1)
-        self.assertEqual(rank_routes([a, b]).order, (0, 1))
+        self.assertEqual(rank_routes([a, b]).order, (1, 0))
 
     def test_complete_tie_keeps_provider_order(self):
         self.assertEqual(rank_routes([route(), route(), route()]).order, (0, 1, 2))
@@ -77,7 +99,12 @@ class RouteCounts(unittest.TestCase):
         self.assertEqual((r.order, r.recommended), ((1, 0), 1))
 
     def test_one_route(self):
-        self.assertEqual(rank_routes([route()]).recommended, 0)
+        r = rank_routes([route(severe=30, high=20, average=2.0)])
+        self.assertEqual((r.order, r.recommended), ((0,), 0))
+
+    def test_one_route_with_no_travel_recommends_none(self):
+        r = rank_routes([route(no_travel=True)])
+        self.assertEqual((r.order, r.recommended), ((0,), None))
 
     def test_no_routes(self):
         with self.assertRaises(ValueError):
@@ -122,6 +149,10 @@ class Summary(unittest.TestCase):
         self.assertAlmostEqual(sum(s.miles_by_level.values()), s.distance_mi, delta=0.01)
         self.assertEqual(s.travel_time_s, 7200.0)
         self.assertFalse(s.has_no_travel)
+
+    def test_a_single_scored_route_is_summarised_and_recommended(self):
+        r = rank_routes([summarize(self.assess())])
+        self.assertEqual((r.order, r.recommended), ((0,), 0))
 
     def test_no_travel_at_the_origin_marks_the_route(self):
         s = summarize(self.assess(origin_wind=60.0))
