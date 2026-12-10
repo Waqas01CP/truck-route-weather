@@ -3,8 +3,9 @@
 // Low is green (safe), then amber, orange, red for Severe and black for No
 // Travel. Lightness falls at every step (each step at least 0.06 in OKLCH
 // lightness, Low at 2.01:1 on the map background), so the order still reads
-// where hue does not, as for red-green colour-blind readers. Neighbouring
-// steps are close in hue (worst colour-blind separation 7.5, OKLab x100), so a
+// where hue does not, as for red-green colour-blind readers. With full colour
+// vision neighbours are at least 15 apart (OKLab x100); for colour-blind
+// readers they are closer (worst separation 7.3), so a
 // level is never shown by colour alone: markers carry a letter and grow with
 // the level, and cards, popups and the table name it.
 //
@@ -14,7 +15,7 @@
 
 export const LEVELS = ["Low", "Moderate", "High", "Severe", "No Travel"] as const;
 export const LEVEL_SHORT = ["L", "M", "H", "S", "NT"] as const;
-export const LEVEL_FILL = ["#57c35f", "#ba8c00", "#bc5400", "#970911", "#161616"] as const;
+export const LEVEL_FILL = ["#57c35f", "#b29200", "#bc5400", "#970911", "#161616"] as const;
 export const LEVEL_INK = ["#0b0b0b", "#0b0b0b", "#ffffff", "#ffffff", "#ffffff"] as const;
 export const UNSCORED_FILL = "#9e9e9e";
 export const NO_VALUE_FILL = "#bdbdbd";
