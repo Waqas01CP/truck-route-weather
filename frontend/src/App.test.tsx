@@ -44,6 +44,28 @@ describe("planning a trip", () => {
     await waitFor(() => expect(api.heatmap).toHaveBeenCalledTimes(1));
   });
 
+  it("a refused departure shows its message beside the field and a pointer in the alert", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      places: [
+        { label: "Des Moines, IA", lat: 41.5868, lon: -93.625, kind: "Municipality" },
+        { label: "Omaha, NE", lat: 41.2565, lon: -95.9345, kind: "Municipality" },
+      ],
+      routes: [new ApiFailure("invalid_input", "departure: The departure time is in the past.",
+        { departure: ["The departure time is in the past."] })],
+    });
+    render(<ThemeProvider theme={theme}><App api={api} /></ThemeProvider>);
+    await choose(user, "Origin", "Des", "Des Moines, IA");
+    await choose(user, "Destination", "Oma", "Omaha, NE");
+    await user.click(screen.getByRole("button", { name: "Plan trip" }));
+    const alert = (await screen.findByText("The trip could not be planned")).closest("[role=alert]") as HTMLElement;
+    expect(within(alert).getByText("Check the highlighted field.")).toBeInTheDocument();
+    expect(within(alert).queryByText(/departure:/)).not.toBeInTheDocument();
+    const departure = screen.getByLabelText("Departure (local time at the origin)");
+    expect(departure).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("The departure time is in the past.")).toBeInTheDocument();
+  });
+
   it("after a failed plan, the driver can change the inputs and plan again", async () => {
     const user = userEvent.setup();
     const api = fakeApi({

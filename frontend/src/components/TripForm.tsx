@@ -18,6 +18,14 @@ interface Props {
   onSubmit: (input: TripInput) => void;
 }
 
+// The API's input fields that the form shows a message beside.
+export const FORM_FIELDS = ["origin", "destination", "departure", "load_lb"] as const;
+
+/** True when the failure names a field the form highlights with its own message. */
+export function namesFormField(error: ApiFailure | undefined): boolean {
+  return FORM_FIELDS.some((name) => fieldError(error, name) !== undefined);
+}
+
 function fieldError(error: ApiFailure | undefined, name: string): string | undefined {
   const value = error?.fields?.[name];
   if (!value) return undefined;

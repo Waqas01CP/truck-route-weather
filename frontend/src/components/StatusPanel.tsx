@@ -13,6 +13,7 @@ import { SPACINGS, type SpacingKey } from "../api/types";
 import { localTimeWithZone, secondsUntil } from "../format";
 import { currentResult, offsetMinutes } from "../state/selectors";
 import type { TripState } from "../state/trip";
+import { namesFormField } from "./TripForm";
 import { useNow } from "./useNow";
 
 interface Props {
@@ -47,7 +48,7 @@ export function StatusPanel({ state, onRetry }: Props) {
     items.push(
       <Alert key="routes-error" severity="error">
         <AlertTitle>The trip could not be planned</AlertTitle>
-        {routes.error.message}
+        {namesFormField(routes.error) ? "Check the highlighted field." : routes.error.message}
       </Alert>,
     );
   }

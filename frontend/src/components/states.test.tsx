@@ -46,6 +46,23 @@ describe("routes", () => {
     expect(screen.getByText("No truck route was found between these places.")).toBeInTheDocument();
   });
 
+  it("an input error points to the highlighted field instead of repeating it", () => {
+    const error = new ApiFailure("invalid_input", "departure: The departure time is in the past.",
+      { departure: ["The departure time is in the past."] });
+    render(<Panel state={{ ...initialTrip, routes: { status: "error", error } }} />);
+    expect(screen.getByText("The trip could not be planned")).toBeInTheDocument();
+    expect(screen.getByText("Check the highlighted field.")).toBeInTheDocument();
+    expect(screen.queryByText(/departure:/)).not.toBeInTheDocument();
+  });
+
+  it("an input error on something the form does not show keeps its message", () => {
+    const error = new ApiFailure("invalid_input", "routes: At least one route is needed.",
+      { routes: ["At least one route is needed."] });
+    render(<Panel state={{ ...initialTrip, routes: { status: "error", error } }} />);
+    expect(screen.getByText("routes: At least one route is needed.")).toBeInTheDocument();
+    expect(screen.queryByText("Check the highlighted field.")).not.toBeInTheDocument();
+  });
+
   it("routes drawn while weather loads", () => {
     render(<Panel state={trip(fx.routes())} />);
     expect(screen.getByText(/Getting the weather at every checkpoint/)).toBeInTheDocument();
