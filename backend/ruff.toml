@@ -1,0 +1,10 @@
+# Lint settings for the backend: `ruff check .` from this folder.
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[lint]
+select = ["E", "F", "W", "B", "I"]
+# zip() pairs sequences with themselves shifted by one (zip(a, a[1:])), where
+# strict=True would raise; lengths are checked where they must match.
+ignore = ["B905"]
