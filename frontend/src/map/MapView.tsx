@@ -148,6 +148,12 @@ export function MapView(props: MapViewProps) {
     routePopupRef.current = null;
   }, [ready, props.routes]);
 
+  // A route's summary describes one spacing's result; close it when either changes.
+  useEffect(() => {
+    routePopupRef.current?.remove();
+    routePopupRef.current = null;
+  }, [props.spacing, props.result]);
+
   // Fit the routes, clear of the controls over the map; again when those grow.
   useEffect(() => {
     const map = mapRef.current;
