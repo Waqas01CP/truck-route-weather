@@ -1,7 +1,7 @@
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import places
+from . import assessment, heatmap, payloads, places
 from .routes import build_routes
 from .serializers import PlacesRequestSerializer, RoutesRequestSerializer
 from .timing import stage
@@ -23,6 +23,25 @@ class RoutesView(APIView):
             load_lb=data["load_lb"],
         )
         return Response(body)
+
+
+class RiskView(APIView):
+    """POST: weather, levels, summaries and ranking for every spacing."""
+
+    def post(self, request):
+        with stage(request, "validate"):
+            data = payloads.risk_request(request.data)
+        return Response(assessment.assess(request, data["routes"], data["departure"], data["load_lb"],
+                                          data["selected"], data["held"]))
+
+
+class HeatmapView(APIView):
+    """POST: combined risk level on 0.5 degree cells along the routes, 49 hours."""
+
+    def post(self, request):
+        with stage(request, "validate"):
+            data = payloads.heatmap_request(request.data)
+        return Response(heatmap.build(request, data["lines"], data["load_lb"], data["held"], data["reserve"]))
 
 
 class PlacesView(APIView):

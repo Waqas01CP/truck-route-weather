@@ -5,8 +5,11 @@ requests. Times are ISO 8601; the server works in UTC and returns the origin's
 UTC offset so the client can show local times.
 
 The client calls `routes` first and draws the routes as soon as they arrive,
-then calls `risk` and `heatmap` in parallel. `risk` and `heatmap` are not
-built yet; their contract will be added here.
+then `risk` and `heatmap` (see "Calling order" below). Weather comes from a
+service that allows a fixed number of locations per minute; when that runs
+out, the answer says what is still loading and when to ask again. Nothing is
+ever dropped silently: every part of an answer is either complete or carries
+an explicit state.
 
 Every response carries a `Server-Timing` header with the time spent in each
 stage, for example `tomtom;dur=4281.5, parse;dur=7.2, checkpoints;dur=171.3,
@@ -114,6 +117,160 @@ Response (abridged: one route, two checkpoints, two line points):
 | `t` | Seconds from departure, interpolated between the provider's progress points |
 | `eta` | Departure plus `t`, in UTC |
 | `notices` | `fewer_routes` when fewer than 3 distinct routes exist |
+| `weather_plan` | How many weather locations the next two calls need; see "Calling order" |
+
+```json
+"weather_plan": {"checkpoint_locations": 44, "heatmap_cells": 11,
+                 "allowance_per_minute": 600, "heatmap_after_risk": false}
+```
 
 Send the checkpoints back unchanged to `risk`; its scoring uses `mile`,
 `miles` and `t` at full precision.
+
+## Calling order
+
+1. `routes`; draw the routes.
+2. If `weather_plan.heatmap_after_risk` is false, call `risk` and `heatmap`
+   together, sending `reserve: weather_plan.checkpoint_locations` with the
+   heatmap so it leaves the allowance to checkpoints first. If it is true,
+   call `risk` first and `heatmap` (with `reserve: 0`) once `risk` has nothing
+   outstanding.
+3. While anything is `pending`, show it as loading with its `retry_at`; at
+   that time call again with the same body plus what the previous answer
+   returned (`weather` for risk, `held` for heatmap, and for the heatmap
+   `reserve: <risk.outstanding>`). Only the missing part is fetched.
+
+## POST /api/risk
+
+Weather at every checkpoint, levels, route summaries, and the ranking and
+recommendation for each spacing. Request:
+
+```json
+{
+  "departure_utc": "2026-12-10T01:00:00Z",
+  "load_lb": 40000,
+  "selected_spacing": 10,
+  "routes": [{"id": "r0", "checkpoints": {"10": [], "25": [], "50": []}}],
+  "weather": []
+}
+```
+
+| Field | Rule |
+|---|---|
+| `departure_utc` | `departure.utc` from `routes` |
+| `load_lb` | The load, a positive number of pounds (the load rule uses it) |
+| `selected_spacing` | 10, 25 or 50: its checkpoints get weather first |
+| `routes` | 1 to 3 routes: `id` and `checkpoints` exactly as `routes` returned them (2 to 1,500 per spacing) |
+| `weather` | Optional: the `weather` array of the previous answer, on a retry |
+
+Response (values from a test with a known allowance and synthetic weather;
+abridged to one route and two checkpoints):
+
+```json
+{
+  "levels": ["Low", "Moderate", "High", "Severe", "No Travel"],
+  "selected_spacing": 10,
+  "spacings": {
+    "10": {
+      "state": "scored",
+      "routes": [{
+        "id": "r0",
+        "summary": {"distance_mi": 134.793, "travel_time_s": 7173.0,
+                    "miles_by_level": [134.793, 0.0, 0.0, 0.0, 0.0],
+                    "average_risk": 0.0, "no_travel": false},
+        "checkpoints": [
+          {"mile": 0.0, "eta": "2026-12-10T01:00:00Z", "wind_mph": 12.0, "rain_in": 0.02,
+           "snow_in": 0.0, "levels": [0, 0, 0], "level": 0},
+          {"mile": 10.0, "eta": "2026-12-10T01:11:48Z", "wind_mph": 12.0, "rain_in": 0.02,
+           "snow_in": 0.0, "levels": [0, 0, 0], "level": 0}
+        ]
+      }],
+      "ranking": {"order": ["r0", "r1", "r2"], "recommended": "r0"}
+    },
+    "25": {"state": "pending", "missing": 8, "retry_at": "2026-12-09T12:00:40Z",
+           "message": "More weather is loading; the weather service allows a limited number of locations per minute."},
+    "50": {"state": "scored"}
+  },
+  "notices": [{"code": "weather_pending", "retry_at": "2026-12-09T12:00:40Z",
+               "message": "Weather for 8 more locations loads after 2026-12-09T12:00:40Z."}],
+  "weather_calls": 36,
+  "outstanding": 8,
+  "retry_at": "2026-12-09T12:00:40Z",
+  "weather": [{"lat": 41.58681, "lon": -93.62497, "start": "2026-12-10T01:00:00Z",
+               "wind": [12.0], "rain": [0.02], "showers": [0.0], "snow": [0.0]}]
+}
+```
+
+A spacing has exactly one `state`:
+
+| state | Meaning | Fields |
+|---|---|---|
+| `scored` | Every checkpoint of every route has its weather | `routes`, `ranking`, and `notice` `all_no_travel` when every route has a No Travel checkpoint (then `recommended` is null) |
+| `pending` | Some checkpoints wait for the weather allowance | `missing`, `retry_at`, `message` |
+| `failed` | The weather service failed | `missing`, `message` |
+| `beyond_forecast` | An arrival lies outside the 16-day forecast | `message` |
+| `weather_missing` | The weather service returned no value for a needed hour | `message` |
+
+Only `scored` spacings carry levels, so a level never appears without the
+weather behind it.
+
+| Field | Meaning |
+|---|---|
+| `levels` | Labels for level numbers 0 to 4 |
+| checkpoint `wind_mph`, `rain_in`, `snow_in` | Sustained wind at the hour nearest the arrival; rain plus showers and snowfall (inches of snow) of the hour containing the arrival |
+| checkpoint `levels` | Wind (after the load rule), rain and snow levels; `level` is the worst |
+| `summary.miles_by_level` | Miles at Low, Moderate, High, Severe, No Travel (each checkpoint counts the miles since the previous one) |
+| `summary.average_risk` | Mile-weighted mean of the levels (0 to 4) |
+| `ranking.order` | Route ids, best first: no No Travel, fewest Severe miles, fewest High miles, lowest average, shortest time |
+| `ranking.recommended` | The first route, or null when every route has a No Travel checkpoint |
+| `outstanding` | Checkpoint locations still without weather |
+| `retry_at`, `weather` | Present while anything is pending: when to ask again, and what to send back |
+| `notices` | `fewer_routes`, `weather_pending` (with `retry_at`), `weather_failed` |
+
+## POST /api/heatmap
+
+The combined risk level, with the load rule, on 0.5 degree cells the routes
+pass through, for each hour from the current UTC hour to 48 hours later.
+Request:
+
+```json
+{"lines": [[[41.58681, -93.62497], [41.59623, -93.62567]]], "load_lb": 40000, "reserve": 44, "held": {}}
+```
+
+| Field | Rule |
+|---|---|
+| `lines` | The routes' `line` arrays from `routes` (1 to 3) |
+| `load_lb` | As for `risk` |
+| `reserve` | Checkpoint locations still to fetch; the heatmap uses only the allowance above it |
+| `held` | Optional: the `held` object of the previous answer, on a retry |
+
+Response (from a test with an allowance of 3 locations; arrays abridged):
+
+```json
+{
+  "levels_legend": ["Low", "Moderate", "High", "Severe", "No Travel"],
+  "cell_deg": 0.5,
+  "cells": [[41.75, -93.75], [41.75, -94.25]],
+  "start": "2026-12-09T12:00:00Z",
+  "hours": ["2026-12-09T12:00:00Z", "2026-12-09T13:00:00Z"],
+  "levels": ["000--------", "000--------"],
+  "loaded": 3,
+  "total": 11,
+  "weather_calls": 3,
+  "state": "pending",
+  "retry_at": "2026-12-09T12:00:40Z",
+  "message": "Weather for 8 more areas loads after 2026-12-09T12:00:40Z.",
+  "held": {"start": "2026-12-09T12:00:00Z", "cells": {"83,-188": "0000000000000000000000000000000000000000000000000"}}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `cells` | Cell centres, in order along the routes |
+| `hours` | 49 UTC hours; show them in the origin's local time using `departure.utc_offset_minutes` |
+| `levels[h]` | One character per cell for hour `h`: `0` to `4` for Low to No Travel, `-` still loading, `?` no value from the weather service |
+| `state` | `complete`, `pending` (with `retry_at`, `message`) or `failed` (with `message`) |
+| `notice` | `weather_missing` when any cell-hour is `?` |
+
+The level at hour T uses the wind at T and the rain, showers and snowfall of
+the hour ending at T.

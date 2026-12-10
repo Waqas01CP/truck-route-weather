@@ -122,6 +122,22 @@ def _route_json(index: int, route: ParsedRoute, departure_utc: datetime) -> dict
     }
 
 
+def weather_plan(routes_json: list) -> dict:
+    """How many weather locations the risk and heatmap calls will need. When both
+    fit one minute's allowance together the client calls them at once;
+    otherwise the heatmap waits for the risk call, which comes first."""
+    from .heatmap import corridor_cells
+    from .weather import ALLOWANCE_PER_MINUTE
+    checkpoints = {(c["lat"], c["lon"]) for r in routes_json for cps in r["checkpoints"].values() for c in cps}
+    cells = len(corridor_cells([r["line"] for r in routes_json]))
+    return {
+        "checkpoint_locations": len(checkpoints),
+        "heatmap_cells": cells,
+        "allowance_per_minute": ALLOWANCE_PER_MINUTE,
+        "heatmap_after_risk": len(checkpoints) + cells > ALLOWANCE_PER_MINUTE,
+    }
+
+
 def build_routes(request, origin, destination, depart_local: datetime, load_lb: float) -> dict:
     weight = vehicle_weight_kg(load_lb)
     with stage(request, "tomtom"):
@@ -164,6 +180,7 @@ def build_routes(request, origin, destination, depart_local: datetime, load_lb: 
 
     offset = departure.utcoffset()
     return {
+        "weather_plan": weather_plan(body),
         "departure": {
             "local": departure.isoformat(timespec="seconds"),
             "utc": departure_utc.isoformat(timespec="seconds").replace("+00:00", "Z"),
