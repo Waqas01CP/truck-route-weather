@@ -5,10 +5,12 @@ an origin, a destination, a departure time and the load; the app finds up to
 three truck routes, forecasts the weather at checkpoints along each route for
 the time the truck will be there, scores every checkpoint for wind, rain and
 snow with the load rule, and recommends a route. A heatmap shows the risk
-along the corridor for the next 48 hours.
+along the corridor for 48 hours from the departure.
 
 Live app: https://truck-route-weather-mu.vercel.app (backend API at
 https://truck-route-weather-api.vercel.app).
+
+Walkthrough: a short recorded walkthrough of the app will be linked here.
 
 ## Using it
 
@@ -18,24 +20,38 @@ https://truck-route-weather-api.vercel.app).
 3. Plan trip. The routes appear first; the weather and risk follow.
 4. Choose the checkpoint spacing (every 10, 25 or 50 miles). The
    recommendation follows the spacing you choose and says which one it is for.
-5. Select a route card to highlight it and list its checkpoints; select a
-   checkpoint on the map or in the table to see its arrival time, wind, rain,
-   snow and levels.
-6. Turn on the weather heatmap and move the slider through the next 48 hours.
+5. Select a route card, or click a route on the map, to highlight it: the map
+   shows the route's summary (distance, time, miles at each level, average
+   risk, No Travel, recommended or not) and the card lists its checkpoints.
+   Select a checkpoint on the map or in the table to see its arrival time,
+   wind, rain, snow and levels.
+6. Turn on the weather heatmap and move the slider through the 48 hours from
+   the departure (from now, once the departure has passed).
 
-Times are shown in the origin's local time with its UTC offset, for example
-"Fri 09:57 (UTC−8)".
+Every time, including arrivals at the destination, is shown in the origin's
+local time with its UTC offset, for example "Fri 09:57 (UTC−8)", so the whole
+trip reads in one zone.
 
 ## How risk is computed
 
 **Checkpoints.** Each route gets a checkpoint at the origin, every N miles
 along the road (N = 10, 25 and 50, all computed at once so switching is
-instant) and at the destination. Each checkpoint counts the miles since the
-previous one; the origin counts 0 miles. Distances follow the routing
+instant) and at the destination. Each checkpoint counts the miles nearest to
+it: half the gap back to the previous checkpoint and half the gap forward to
+the next (the origin and the destination count their one half gap), so the
+counted miles add up to the route's length. Weather is known only at the
+checkpoints, so miles at a level are estimates at the spacing's resolution:
+where the weather changes between two checkpoints, the estimate can be off by
+up to half a spacing. A finer spacing resolves more, which is why the
+recommendation can differ between spacings. Distances follow the routing
 service's own road distance.
 
-**Arrival time.** Departure plus the travel time to the checkpoint,
-interpolated by distance between the routing service's progress points.
+**Arrival time.** Departure plus the driving time to the checkpoint,
+interpolated by distance between the routing service's progress points. The
+driving time is the routing service's, with traffic, and includes no stops:
+rest breaks and hours-of-service limits are not modelled, so on a trip longer
+than a driver's shift the later checkpoints are reached later than shown. The
+app says so next to every arrival time.
 
 **Weather at a checkpoint.** From the hourly forecast at the checkpoint's exact
 position:
@@ -65,7 +81,9 @@ Severe; 55 mph and above is No Travel for any load. A load of exactly 30,000 or
 40,000 lb does not trigger the rule. The load is the cargo weight entered.
 
 **Checkpoint level.** The worst of its wind, rain and snow levels. Conditions
-do not add up.
+do not add up. Values are shown as scored (wind to at least 0.1 mph, rain and
+snow to at least 0.001 in/hr, more digits when a value has them), so a shown
+value never sits across a boundary from its level.
 
 **Route summary.** Miles at each level (each checkpoint's counted miles), and
 the average risk: Low 0, Moderate 1, High 2, Severe 3, No Travel 4, weighted by
@@ -74,8 +92,11 @@ miles.
 **Ranking and recommendation.** Any route with a No Travel checkpoint ranks
 below every route without one; then fewest Severe miles, fewest High miles,
 lowest average risk, shortest travel time, strictly in that order. Miles are
-compared to 0.001 mile, average risk to 0.0001 and time to 0.1 s, so rounding
-noise never decides. A route with a No Travel checkpoint is marked "Do not
+compared to 0.001 mile, average risk to 0.0001 and time to 0.1 s, so
+floating-point noise never decides; there is no wider tolerance, because it
+would turn "no Severe miles" against "a few Severe miles" into a tie. The
+reason shows its numbers with enough digits that two values which decided
+never read as equal. A route with a No Travel checkpoint is marked "Do not
 take this route" and is never recommended; if every route has one, nothing is
 recommended and the app says no route is safe at that departure time, still
 showing all routes. The reason shown names, for every other route, the first
@@ -93,6 +114,15 @@ preference on which the recommended route leads it, with both numbers.
   reports the offset. Everything is computed in UTC and shown in the origin's
   local time.
 - **Wind** is sustained wind, not gusts (above).
+- **Driving time without stops** (above): the brief asks for the truck's
+  estimated arrival, and the routing service gives driving time; rest breaks
+  are not modelled.
+- **Default departure** is tomorrow at 08:00 by the browser's calendar, in the
+  field labelled as the origin's local time; change it as needed.
+- **Load** has no upper limit, as the assessment sets none; the load rule
+  applies above 30,000 and 40,000 lb. A load above 49,200 lb, with the
+  assumed empty weight, exceeds the 80,000 lb federal gross limit, and the app
+  does not warn about that.
 - **Fewer than three routes.** When the routing service returns fewer than
   three truck routes, one more request asks for an economy route, kept only if
   at most 90% of its length lies within 100 m of the routes already found (the
@@ -116,9 +146,20 @@ The browser calls the backend in this order:
    and checkpoints with arrival times for all three spacings. Routes are drawn
    as soon as this answers.
 2. `POST /api/risk` and `POST /api/heatmap`: weather, levels, summaries and the
-   ranking for every spacing; and the corridor heatmap, 49 hours on 0.5 degree
-   cells. Both run at once when they fit the weather allowance together;
-   otherwise the heatmap waits for the checkpoints.
+   ranking for every spacing; and the corridor heatmap, 49 hours from the
+   departure's hour (or the current hour, once the departure has passed) on
+   0.5 degree cells. Both run at once when they fit the weather allowance
+   together; otherwise the heatmap waits for the checkpoints.
+
+The routes call signs the checkpoints and lines it issues with the server's
+secret key, and the two weather calls accept only those (and weather they
+returned themselves for a retry), with sizes capped at about twice the
+largest real plan. So a scripted request cannot spend the shared weather
+allowance on made-up locations; it can still replay a real plan, which a
+per-address rate limit would only partly stop on serverless hosting (each
+instance keeps its own count). A plan's signature lasts 12 hours. A new plan
+cancels the previous plan's requests, and every request has a time limit
+with its own message.
 
 `GET /api/places` suggests places as you type. The full contract, with every
 field and state, is in [backend/API.md](backend/API.md).
@@ -139,6 +180,12 @@ fetched. A spacing is scored only when every checkpoint on every route has its
 weather, so a level is never shown without weather behind it. Failures,
 arrivals beyond the 16-day forecast and missing values are shown as such, with
 Try again where it can help.
+
+The response headers report only the minute. When a refusal names the hourly,
+daily or monthly limit, the weather is shown as failed with that cause and the
+earliest time it may clear (the next hour, the next day in UTC, or the next
+month), and the server stops asking until then. Automatic retries stop after
+three tries in a row that load nothing new, and the page says why.
 
 ## Measured performance
 
@@ -204,7 +251,17 @@ inside the requests to the weather service.
   beyond that cannot be scored and is refused with a message.
 - **Free tiers.** Open-Meteo's allowance is shared by everyone using the app
   from the same server address; a busy minute shows as pending weather that
-  loads after the reset. TomTom's free tier allows 2,500 requests a day.
+  loads after the reset, and a used-up hourly or daily allowance as failed
+  weather with when it may clear. TomTom's free tier allows 2,500 requests a
+  day.
+- **Rest breaks.** Arrival times are driving time without stops (see
+  Arrival time).
+- **Miles at a level** are estimates at the checkpoint spacing (see
+  Checkpoints).
+- **One time zone for the whole trip.** Times use the origin's UTC offset at
+  departure, including at the destination and after a daylight-saving change
+  during the trip.
+- **Load weight** is not limited above (see Assumptions).
 - **US borders.** The US check uses a simplified outline; places within a few
   kilometres of a land border can be misjudged.
 
@@ -256,15 +313,22 @@ name) and `CORS_ALLOWED_ORIGINS` (the frontend's address); the frontend needs
 ## Tests
 
 ```sh
-cd backend && DJANGO_DEBUG=1 .venv/Scripts/python manage.py test   # 141 tests, no network
-cd frontend && npm test                                              # 43 tests, no network
+cd backend && DJANGO_DEBUG=1 .venv/Scripts/python manage.py test   # 172 tests, no network
+cd backend && .venv/Scripts/python -m ruff check .                  # lint (pip install -r requirements-dev.txt)
+cd frontend && npm test                                              # 70 tests, no network
+cd frontend && npm run typecheck                                     # strict, no unused code
 ```
+
+The same checks run on every push (`.github/workflows/ci.yml`).
 
 The backend tests cover every risk boundary, the load rule, checkpoint
 placement, arrival times, forecast-hour selection, ranking, the weather
 allowance and every pending or failed state, using recorded service
-responses. The frontend tests cover the calling order, automatic retries,
-every state the API can report, and the spacing switch.
+responses, the plan signatures and every refusal of the weather service. The
+frontend tests cover the calling order, automatic retries and where they
+stop, cancelling an older plan, request time limits, every state the API can
+report, the shown values against their levels, the route summary on the map,
+and the spacing switch.
 
 ## Decisions
 
@@ -280,7 +344,12 @@ every state the API can report, and the spacing switch.
   assessment's order, compared at fixed precision.
 - No Travel routes are never recommended; if all are No Travel, none is.
 - Heatmap: one combined-risk layer on 0.5 degree cells, 0 to 48 hours from the
-  current hour, all hours loaded at once so the slider needs no requests.
+  departure (or now, once it has passed), all hours loaded at once so the
+  slider needs no requests.
+- Each checkpoint counts the miles nearest it; no tie tolerance beyond the
+  comparison steps.
+- Driving time without rest breaks, stated wherever arrival times appear.
+- The weather calls accept only signed plans from the routes call.
 - Exact weather at every checkpoint (no snapping to a grid), fetched in
   priority order within the allowance, with explicit pending states.
 - Departure in the origin's local time; display in the origin's local time.
