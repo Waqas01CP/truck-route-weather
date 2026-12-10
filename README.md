@@ -160,7 +160,7 @@ response's `Server-Timing` header.
 ("First scored" can trail "everything" because the measurement noticed the
 text slightly after the response arrived.)
 
-The deployed app, measured on 2026-12-11 from the same laptop with the same
+The deployed app, measured on 2026-12-10 from the same laptop with the same
 browser automation. Both parts run on Vercel; the backend's functions run in
 the iad1 region (Washington, D.C.).
 
