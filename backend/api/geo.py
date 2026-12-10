@@ -26,7 +26,8 @@ CONTIGUOUS_US = (
     (46.00, -83.50), (45.30, -82.50), (43.00, -82.42), (42.55, -82.55), (42.30, -83.10),
     (41.95, -83.12), (41.68, -82.45), (42.30, -81.00), (42.60, -79.80), (42.90, -78.91),
     (43.05, -79.02), (43.09, -79.066), (43.26, -79.06), (43.62, -78.70), (43.60, -77.00),
-    (44.10, -76.40), (44.35, -75.95), (44.72, -75.45), (44.99, -74.90), (45.00, -74.70), (45.01, -71.50), (45.25, -71.05), (45.90, -70.30), (46.40, -70.00),
+    (44.10, -76.40), (44.35, -75.95), (44.72, -75.45), (44.99, -74.90), (45.00, -74.70),
+    (45.01, -71.50), (45.25, -71.05), (45.90, -70.30), (46.40, -70.00),
     (47.45, -69.22), (47.35, -68.30), (47.06, -67.79), (45.60, -67.43), (45.15, -67.30),
     (44.95, -67.00), (44.80, -66.95),
     # Atlantic and Gulf coasts, offshore
@@ -174,3 +175,15 @@ def overlap_share(candidate: Sequence[Point], others: Sequence[Sequence[Point]],
 
 def _cell(p: Point) -> tuple[int, int]:
     return (math.floor(p[0] / _CELL_DEG), math.floor(p[1] / _CELL_DEG))
+
+
+# The region that holds the US states and the roads between them (including
+# the Canadian roads between the lower 48 and Alaska, and through southern
+# Ontario). Locations issued by the routes call are checked against it as well
+# as signed; the stricter in_us outline would refuse such through routes.
+REGION_LAT = (18.0, 72.0)
+REGION_LON = (-170.0, -64.0)
+
+
+def in_us_region(lat: float, lon: float) -> bool:
+    return REGION_LAT[0] <= lat <= REGION_LAT[1] and REGION_LON[0] <= lon <= REGION_LON[1]

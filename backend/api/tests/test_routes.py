@@ -1,6 +1,6 @@
 """The routes call, against trimmed real TomTom responses."""
 import urllib.error
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from django.test import SimpleTestCase, override_settings
 
@@ -74,7 +74,7 @@ class ThreeRoutes(RoutesCase):
             with self.subTest(spacing=spacing):
                 cps = r0["checkpoints"][spacing]
                 self.assertEqual(len(cps), count)
-                self.assertEqual(cps[0]["miles"], 0.0)
+                self.assertAlmostEqual(cps[0]["miles"], int(spacing) / 2, places=5)  # half the first gap
                 self.assertAlmostEqual(sum(c["miles"] for c in cps), miles, delta=0.01)
                 self.assertAlmostEqual(cps[-1]["mile"], miles, places=5)
                 self.assertEqual(cps[-1]["t"], self.source[0]["summary"]["travelTimeInSeconds"])
@@ -98,23 +98,20 @@ class ThreeRoutes(RoutesCase):
 
 
 class CheckpointsMatchTheRiskPackage(SimpleTestCase):
-    """The routes call places checkpoints with one distance pass per route; the
-    result must equal risk.geometry.build_checkpoints exactly."""
+    """The routes call sends the risk package's checkpoints, rounded for the wire."""
 
     def test_same_checkpoints_as_build_checkpoints(self):
-        from api.routes import checkpoints_all_spacings
-        from risk.geometry import ProgressEntry, build_checkpoints
-        for name in ("routes_three.json", "routes_two.json", "route_eco_distinct.json"):
-            for r in fixture(name)["routes"]:
-                points = [(p["latitude"], p["longitude"]) for leg in r["legs"] for p in leg["points"]]
-                progress = [ProgressEntry(p["pointIndex"], p["distanceInMeters"], p["travelTimeInSeconds"])
-                            for p in r["progress"]]
-                fast = checkpoints_all_spacings(points, progress)
-                for spacing in (10, 25, 50):
-                    with self.subTest(fixture=name, spacing=spacing):
-                        expected = [(c.lat, c.lon, c.mile, c.miles_counted, c.travel_time_s)
-                                    for c in build_checkpoints(points, progress, spacing)]
-                        self.assertEqual(fast[spacing], expected)
+        from api.routes import _parse, _route_json
+        from risk.geometry import build_checkpoints
+        payload = fixture("routes_three.json")
+        for i, parsed in enumerate(_parse(payload, "primary")):
+            body = _route_json(i, parsed, datetime(2026, 12, 9, 23, tzinfo=timezone.utc))
+            for spacing in (10, 25, 50):
+                with self.subTest(route=i, spacing=spacing):
+                    expected = [(round(c.lat, 5), round(c.lon, 5), round(c.miles_counted, 6), round(c.travel_time_s, 3))
+                                for c in build_checkpoints(parsed.points, parsed.progress, spacing)]
+                    got = [(c["lat"], c["lon"], c["miles"], c["t"]) for c in body["checkpoints"][str(spacing)]]
+                    self.assertEqual(got, expected)
 
 
 class FewerThanThree(RoutesCase):

@@ -7,8 +7,7 @@ hand from the table, not computed.
 import math
 import unittest
 
-from risk.bands import (Level, assess_conditions, classify_rain, classify_snow, classify_wind,
-                        wind_level_with_load)
+from risk.bands import Level, assess_conditions, classify_rain, classify_snow, classify_wind, wind_level_with_load
 
 L, M, H, S, N = Level.LOW, Level.MODERATE, Level.HIGH, Level.SEVERE, Level.NO_TRAVEL
 

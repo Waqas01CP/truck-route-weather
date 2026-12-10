@@ -12,22 +12,18 @@ allowance resets pays only for what is still missing.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from risk.bands import Level
 from risk.forecast import ForecastUnavailable, precipitation_hour, wind_hour
 from risk.geometry import Checkpoint
 from risk.ranking import assess_checkpoints, rank_routes, ranking_key, summarize
 
-from . import clock, weather
+from . import clock, signing, weather
 from .timing import stage
 
 SPACINGS = (10, 25, 50)
 LEVEL_LABELS = [level.label for level in Level]
-
-
-def _iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _priority(selected: int) -> list[int]:
@@ -111,7 +107,7 @@ def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, 
             },
             "checkpoints": [{
                 "mile": round(a.checkpoint.mile, 3),
-                "eta": _iso(a.eta),
+                "eta": clock.iso(a.eta),
                 "wind_mph": a.reading.wind_mph,
                 "rain_in": a.reading.rain_in_per_hr,
                 "snow_in": a.reading.snow_in_per_hr,
@@ -179,7 +175,7 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
                 c, eta = outside
                 spacings[str(spacing)] = {
                     "state": "beyond_forecast",
-                    "message": f"The arrival at mile {c['mile']:.0f} ({_iso(eta)}) is outside the "
+                    "message": f"The arrival at mile {c['mile']:.0f} ({clock.iso(eta)}) is outside the "
                                f"{weather.FORECAST_DAYS}-day weather forecast, so this trip cannot be scored.",
                 }
             elif locs & failed:
@@ -187,6 +183,7 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
                     "state": "failed",
                     "message": f"{fetched.error} Weather for this spacing is not available; try again.",
                     "missing": len(locs & failed),
+                    **_cause(fetched),
                 }
             elif locs & pending:
                 spacings[str(spacing)] = {
@@ -194,7 +191,7 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
                     "message": "More weather is loading; the weather service allows a limited "
                                "number of locations per minute.",
                     "missing": len(locs - set(series)),
-                    "retry_at": _iso(fetched.retry_at),
+                    "retry_at": clock.iso(fetched.retry_at),
                 }
             elif not locs <= set(series):
                 spacings[str(spacing)] = {
@@ -219,10 +216,10 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
     if pending:
         notices.append({"code": "weather_pending",
                         "message": f"Weather for {len(pending)} more location{'s' if len(pending) != 1 else ''} "
-                                   f"loads after {_iso(fetched.retry_at)}.",
-                        "retry_at": _iso(fetched.retry_at)})
+                                   f"loads after {clock.iso(fetched.retry_at)}.",
+                        "retry_at": clock.iso(fetched.retry_at)})
     if failed:
-        notices.append({"code": "weather_failed", "message": fetched.error})
+        notices.append({"code": "weather_failed", "message": fetched.error, **_cause(fetched)})
 
     body = {
         "levels": LEVEL_LABELS,
@@ -233,14 +230,22 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
     }
     body["outstanding"] = len(pending | failed)  # checkpoint locations still without weather
     if pending:
-        body["retry_at"] = _iso(fetched.retry_at)
+        body["retry_at"] = clock.iso(fetched.retry_at)
     if pending or failed:
         # What was fetched comes back, so a retry pays only for what is missing.
         body["weather"] = [_held_json(n, series[n.location]) for n in needs if n.location in series]
+        body["weather_signature"] = signing.sign("weather", body["weather"])
     return body
+
+
+def _cause(fetched: weather.FetchResult) -> dict:
+    """The used-up allowance and when it may clear, when that is why weather failed."""
+    if not fetched.cause:
+        return {}
+    return {"cause": fetched.cause, "retry_after": clock.iso(fetched.retry_after)}
 
 
 def _held_json(need: weather.Need, s: weather.Series) -> dict:
     w = s.window(need.first, need.last)
-    return {"lat": need.location[0], "lon": need.location[1], "start": _iso(w.start),
+    return {"lat": need.location[0], "lon": need.location[1], "start": clock.iso(w.start),
             "wind": w.wind, "rain": w.rain, "showers": w.showers, "snow": w.snow}

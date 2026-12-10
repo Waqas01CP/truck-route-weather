@@ -3,14 +3,17 @@ from datetime import datetime, timezone
 
 from django.test import SimpleTestCase
 
-from api import weather
+from api import signing, weather
 from api.heatmap import corridor_cells
+
 from .support import FakeOpenMeteo, fixed_now
 
 NOW = (2026, 12, 10, 12, 20)  # hours run from 12:00 UTC to 12:00 UTC two days later
 RESET = datetime(2026, 12, 10, 12, 20, 40, tzinfo=timezone.utc)
 LINE = [[41.6, -93.6], [41.3, -95.9]]  # Des Moines to Omaha, roughly
-BODY = {"lines": [LINE], "load_lb": 40000}
+# Departing at the current hour: the window starts there.
+BODY = {"lines": [LINE], "load_lb": 40000, "departure_utc": "2026-12-10T12:00:00Z",
+        "signature": signing.sign("lines", [LINE])}
 
 
 class HeatmapCase(SimpleTestCase):
@@ -55,7 +58,7 @@ class Complete(HeatmapCase):
         self.assertEqual(set("".join(self.heatmap(windy).json()["levels"])), {"4"})
         weather.reset_state()
         windy = FakeOpenMeteo(weather=lambda lat, lon, h: (50.0, 0.0, 0.0, 0.0))
-        light = self.heatmap(windy, {"lines": [LINE], "load_lb": 30000}).json()
+        light = self.heatmap(windy, {**BODY, "load_lb": 30000}).json()
         self.assertEqual(set("".join(light["levels"])), {"3"})
 
     def test_each_hour_has_its_own_level(self):
@@ -79,7 +82,7 @@ class Explicit(HeatmapCase):
         first = self.heatmap(self.known_allowance(3)).json()
         weather.reset_state()
         fake = FakeOpenMeteo()
-        second = self.heatmap(fake, {**BODY, "held": first["held"]}).json()
+        second = self.heatmap(fake, {**BODY, "held": first["held"], "held_signature": first["held_signature"]}).json()
         self.assertEqual(second["state"], "complete")
         self.assertEqual(sum(fake.requests), first["total"] - 3)
         self.assertNotIn("-", "".join(second["levels"]))
@@ -111,7 +114,7 @@ class Explicit(HeatmapCase):
     def test_missing_values_are_marked_not_scored(self):
         body = self.heatmap(FakeOpenMeteo(nulls=True)).json()
         self.assertEqual(set("".join(body["levels"])), {"?"})
-        self.assertEqual(body["notice"]["code"], "weather_missing")
+        self.assertEqual([n["code"] for n in body["notices"]], ["weather_missing"])
 
     def test_invalid_input_makes_no_call(self):
         fake = FakeOpenMeteo()
@@ -120,3 +123,87 @@ class Explicit(HeatmapCase):
             with self.subTest(body=body):
                 self.assertEqual(self.heatmap(fake, body).status_code, 400)
         self.assertEqual(fake.requests, [])
+
+
+class WindowFollowsTheDeparture(HeatmapCase):
+    """The 49 hours start at the later of the current hour and the departure's hour."""
+
+    def body(self, departure):
+        return self.heatmap(FakeOpenMeteo(), {**BODY, "departure_utc": departure}).json()
+
+    def test_a_later_departure_starts_the_window(self):
+        fake = FakeOpenMeteo()
+        body = self.heatmap(fake, {**BODY, "departure_utc": "2026-12-13T16:30:00Z"}).json()
+        self.assertEqual((body["anchor"], body["start"]), ("departure", "2026-12-13T16:00:00Z"))
+        self.assertEqual(body["hours"][-1], "2026-12-15T16:00:00Z")
+        self.assertEqual(fake.query(0)["start_hour"], "2026-12-13T16:00")
+
+    def test_a_departure_now_or_past_starts_at_the_current_hour(self):
+        for departure in ("2026-12-10T12:05:00Z", "2026-12-10T09:00:00Z"):
+            with self.subTest(departure=departure):
+                weather.reset_state()
+                body = self.body(departure)
+                self.assertEqual(body["start"], "2026-12-10T12:00:00Z")
+                self.assertEqual(body["anchor"], "departure" if departure.startswith("2026-12-10T12") else "now")
+
+    def test_reviewer_case_seattle_to_minneapolis(self):
+        # Departs Sat 08:00 at UTC-8 (16:00 UTC), driving 23 h 55 min: arrives Sun 15:55 UTC.
+        # From the current hour the window would end Sat 12:00 UTC, before the trip starts.
+        body = self.body("2026-12-12T16:00:00Z")
+        self.assertLessEqual(body["hours"][0], "2026-12-12T16:00:00Z")
+        self.assertGreaterEqual(body["hours"][-1], "2026-12-13T15:55:00Z")
+
+    def test_hours_beyond_the_forecast_show_no_data(self):
+        # The forecast ends 2026-12-25 23:00 UTC (16 days from the start of today).
+        fake = FakeOpenMeteo()
+        body = self.heatmap(fake, {**BODY, "departure_utc": "2026-12-25T12:00:00Z"}).json()
+        self.assertEqual(body["state"], "complete")
+        self.assertEqual(fake.query(0)["end_hour"], "2026-12-25T23:00")
+        self.assertTrue(all("?" not in h for h in body["levels"][:12]))
+        self.assertTrue(all(set(h) == {"?"} for h in body["levels"][12:]))
+        self.assertEqual([n["code"] for n in body["notices"]], ["beyond_forecast"])
+        self.assertEqual(body["notices"][0]["from"], "2026-12-26T00:00:00Z")
+
+    def test_a_window_wholly_beyond_the_forecast_makes_no_call(self):
+        fake = FakeOpenMeteo()
+        body = self.heatmap(fake, {**BODY, "departure_utc": "2026-12-26T06:00:00Z"}).json()
+        self.assertEqual(fake.urls, [])
+        self.assertTrue(all(set(h) == {"?"} for h in body["levels"]))
+        self.assertEqual(body["notices"][0]["code"], "beyond_forecast")
+
+    def test_departure_is_required(self):
+        body = {k: v for k, v in BODY.items() if k != "departure_utc"}
+        response = self.heatmap(FakeOpenMeteo(), body)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("departure_utc", response.json()["error"]["fields"])
+
+
+class SignedLines(HeatmapCase):
+    def refused(self, body):
+        fake = FakeOpenMeteo()
+        response = self.heatmap(fake, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "unsigned_plan")
+        self.assertEqual(fake.urls, [])
+
+    def test_unsigned_or_changed_lines(self):
+        self.refused({k: v for k, v in BODY.items() if k != "signature"})
+        self.refused({**BODY, "lines": [[[41.6, -93.6], [41.3, -95.0]]]})
+
+    def test_held_cells_must_be_the_servers(self):
+        first = self.heatmap(self.known_allowance(2), BODY).json()
+        self.assertEqual(first["state"], "pending")
+        held = {"start": first["held"]["start"], "cells": {k: "4" * 49 for k in first["held"]["cells"]}}
+        self.refused({**BODY, "held": held, "held_signature": first["held_signature"]})
+
+    def test_lines_outside_the_us_region(self):
+        far = [[51.5, -0.1], [48.9, 2.3]]
+        response = self.heatmap(FakeOpenMeteo(), {**BODY, "lines": [far], "signature": signing.sign("lines", [far])})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("lines[0]", response.json()["error"]["fields"])
+
+    def test_hourly_refusal_fails_with_its_cause(self):
+        from .support import HOUR_REFUSAL
+        body = self.heatmap(FakeOpenMeteo(refuse=HOUR_REFUSAL)).json()
+        self.assertEqual((body["state"], body["cause"], body["retry_after"]),
+                         ("failed", "allowance_hour", "2026-12-10T13:00:00Z"))

@@ -8,19 +8,19 @@ distinct from the routes already found.
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from rest_framework import status
 
-from risk.geometry import (METERS_PER_MILE, ProgressEntry, RouteDataError, checkpoint_distances_m,
-                           cumulative_distances_m, travel_time_at)
+from risk.geometry import METERS_PER_MILE, ProgressEntry, RouteDataError, build_checkpoints_by_spacing
 
-from . import clock, tomtom
+from . import clock, signing, tomtom
 from .errors import ApiError
 from .geo import overlap_share, simplify
+from .heatmap import corridor_cells
 from .timing import stage
+from .weather import ALLOWANCE_PER_MINUTE
 
 # Empty weight of the five-axle tractor-semitrailer (3-S2, dry van): FHWA,
 # Comprehensive Truck Size and Weight Limits Study, Modal Shift Comparative
@@ -71,44 +71,18 @@ def _departure(summary: dict) -> datetime:
     return datetime.fromisoformat(summary["departureTime"])
 
 
-def checkpoints_all_spacings(points, progress) -> dict:
-    """Checkpoints for every spacing, as risk.geometry.build_checkpoints places them,
-    with the route's cumulative distances computed once instead of once per spacing.
-
-    Returns {spacing: [(lat, lon, mile, miles_counted, travel_time_s), ...]}.
-    """
-    cumulative = cumulative_distances_m(points, progress)
-    last = len(points) - 1
-    out = {}
-    for spacing in SPACINGS_MI:
-        items, previous = [], 0.0
-        for d in checkpoint_distances_m(cumulative[-1], spacing):
-            i = bisect_right(cumulative, d) - 1
-            if i >= last:
-                lat, lon = points[-1]
-            else:
-                span = cumulative[i + 1] - cumulative[i]
-                f = 0.0 if span == 0 else (d - cumulative[i]) / span
-                (lat0, lon0), (lat1, lon1) = points[i], points[i + 1]
-                lat, lon = lat0 + f * (lat1 - lat0), lon0 + f * (lon1 - lon0)
-            items.append((lat, lon, d / METERS_PER_MILE, (d - previous) / METERS_PER_MILE,
-                          travel_time_at(d, progress)))
-            previous = d
-        out[spacing] = items
-    return out
-
-
 def _route_json(index: int, route: ParsedRoute, departure_utc: datetime) -> dict:
     checkpoints = {}
-    for spacing, items in checkpoints_all_spacings(route.points, route.progress).items():
+    for spacing, items in build_checkpoints_by_spacing(route.points, route.progress, SPACINGS_MI).items():
         checkpoints[str(spacing)] = [{
-            "lat": round(lat, 5),
-            "lon": round(lon, 5),
-            "mile": round(mile, 6),
-            "miles": round(miles, 6),
-            "t": round(t, 3),
-            "eta": (departure_utc + timedelta(seconds=t)).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        } for lat, lon, mile, miles, t in items]
+            "lat": round(c.lat, 5),
+            "lon": round(c.lon, 5),
+            "mile": round(c.mile, 6),
+            "miles": round(c.miles_counted, 6),
+            "t": round(c.travel_time_s, 3),
+            "eta": (departure_utc + timedelta(seconds=c.travel_time_s)).isoformat(timespec="seconds")
+                   .replace("+00:00", "Z"),
+        } for c in items]
     s = route.summary
     return {
         "id": f"r{index}",
@@ -126,8 +100,6 @@ def weather_plan(routes_json: list) -> dict:
     """How many weather locations the risk and heatmap calls will need. When both
     fit one minute's allowance together the client calls them at once;
     otherwise the heatmap waits for the risk call, which comes first."""
-    from .heatmap import corridor_cells
-    from .weather import ALLOWANCE_PER_MINUTE
     checkpoints = {(c["lat"], c["lon"]) for r in routes_json for cps in r["checkpoints"].values() for c in cps}
     cells = len(corridor_cells([r["line"] for r in routes_json]))
     return {
@@ -190,4 +162,9 @@ def build_routes(request, origin, destination, depart_local: datetime, load_lb: 
         "spacings_mi": list(SPACINGS_MI),
         "routes": body,
         "notices": notices,
+        # The risk and heatmap calls accept only these checkpoints and lines.
+        "signatures": {
+            "checkpoints": signing.sign("checkpoints", signing.checkpoints_value(body)),
+            "lines": signing.sign("lines", [r["line"] for r in body]),
+        },
     }

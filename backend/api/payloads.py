@@ -3,6 +3,13 @@
 Written as plain functions rather than nested serializers because a long trip
 sends about 1,500 checkpoints; every failure still raises a ValidationError
 naming the field, which the API returns as an `invalid_input` error.
+
+Checkpoints and lines must carry the routes call's signatures, and weather or
+heatmap cells sent back for a retry the signature that came with them (see
+signing.py), so the weather allowance is spent only on plans this server
+made. Sizes are capped at about twice the largest real plan measured (a
+5,083-mile route: 509 checkpoints at 10 miles, a 4,074-point line), and every
+location must lie in the region of the US and the roads between its states.
 """
 from __future__ import annotations
 
@@ -11,13 +18,15 @@ from datetime import datetime, timezone
 
 from rest_framework.exceptions import ValidationError
 
-from . import weather
+from . import signing, weather
+from .geo import in_us_region
 
 SPACING_KEYS = ("10", "25", "50")
 MAX_ROUTES = 3
-MAX_CHECKPOINTS = 1500  # per route and spacing: 10-mile spacing on a 15,000-mile route
-MAX_LINE_POINTS = 20_000
-MAX_HELD = 10_000
+MAX_CHECKPOINTS = 1_000  # per route and spacing: 10-mile spacing on a 9,990-mile route
+MAX_LINE_POINTS = 10_000
+MAX_HELD = 5_000  # weather items sent back: every checkpoint location of three such routes
+MAX_HELD_CELLS = 2_000
 MAX_HELD_HOURS = 24 * (weather.FORECAST_DAYS + 1)
 LEVEL_CHARS = set("01234-?")
 
@@ -59,9 +68,15 @@ def _utc(value, field: str) -> datetime:
     return moment.astimezone(timezone.utc)
 
 
+def _in_region(lat: float, lon: float, field: str) -> None:
+    if not in_us_region(lat, lon):
+        _fail(field, "Must lie in the United States or on a road between its states.")
+
+
 def _checkpoint(c, field: str) -> dict:
     if not isinstance(c, dict):
         _fail(field, "Each checkpoint must be an object.")
+    _in_region(_number(c.get("lat"), f"{field}.lat", -90, 90), _number(c.get("lon"), f"{field}.lon", -180, 180), field)
     return {
         "lat": _number(c.get("lat"), f"{field}.lat", -90, 90),
         "lon": _number(c.get("lon"), f"{field}.lon", -180, 180),
@@ -92,6 +107,7 @@ def _held_weather(items) -> dict:
         if len({len(a) for a in arrays}) != 1:
             _fail(field, "The hourly arrays must have the same length.")
         loc = (_number(item.get("lat"), f"{field}.lat", -90, 90), _number(item.get("lon"), f"{field}.lon", -180, 180))
+        _in_region(*loc, field)
         out[loc] = weather.Series(start, *arrays)
     return out
 
@@ -118,9 +134,13 @@ def risk_request(data) -> dict:
             int(key): [_checkpoint(c, f"{field}.checkpoints.{key}[{i}]")
                        for i, c in enumerate(_list(cps[key], f"{field}.checkpoints.{key}", 2, MAX_CHECKPOINTS))]
             for key in SPACING_KEYS}})
-    departure = _utc(data.get("departure_utc"), "departure_utc")
-    return {"routes": routes, "departure": departure, "load_lb": load(data), "selected": spacing,
-            "held": _held_weather(data.get("weather"))}
+    out = {"routes": routes, "departure": _utc(data.get("departure_utc"), "departure_utc"), "load_lb": load(data),
+           "selected": spacing, "held": _held_weather(data.get("weather"))}
+    # Signatures last, so a malformed request is told which field is wrong.
+    signing.verify("checkpoints", signing.checkpoints_value(routes), data.get("signature"))
+    if data.get("weather") is not None:
+        signing.verify("weather", data["weather"], data.get("weather_signature"))
+    return out
 
 
 def heatmap_request(data) -> dict:
@@ -133,20 +153,27 @@ def heatmap_request(data) -> dict:
         for p in _list(line, field, 2, MAX_LINE_POINTS):
             if not isinstance(p, list) or len(p) != 2:
                 _fail(field, "Each point must be [lat, lon].")
-            points.append((_number(p[0], field, -90, 90), _number(p[1], field, -180, 180)))
+            point = (_number(p[0], field, -90, 90), _number(p[1], field, -180, 180))
+            _in_region(*point, field)
+            points.append(point)
         lines.append(points)
     held = data.get("held") or {}
     if not isinstance(held, dict):
         _fail("held", "Must be an object.")
     cells = held.get("cells") or {}
-    if not isinstance(cells, dict) or len(cells) > MAX_HELD:
+    if not isinstance(cells, dict) or len(cells) > MAX_HELD_CELLS:
         _fail("held.cells", "Must be an object of cell levels.")
-    for key, levels in cells.items():
+    for levels in cells.values():
         if not isinstance(levels, str) or len(levels) != 49 or not set(levels) <= LEVEL_CHARS:
             _fail("held.cells", "Each cell must hold 49 level characters.")
     reserve = data.get("reserve", 0)
     if isinstance(reserve, bool) or not isinstance(reserve, int) or not 0 <= reserve <= 100_000:
         _fail("reserve", "Must be a whole number of locations, 0 or more.")
-    return {"lines": lines, "load_lb": load(data), "reserve": reserve,
-            "held": {"start": held.get("start"), "cells": cells}}
+    out = {"lines": lines, "load_lb": load(data), "reserve": reserve,
+           "departure": _utc(data.get("departure_utc"), "departure_utc"),
+           "held": {"start": held.get("start"), "cells": cells}}
+    signing.verify("lines", data["lines"], data.get("signature"))
+    if held:
+        signing.verify("held", held, data.get("held_signature"))
+    return out
 

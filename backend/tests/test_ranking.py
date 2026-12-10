@@ -138,13 +138,15 @@ class Summary(unittest.TestCase):
         self.assertEqual([a.level for a in assessed],
                          [Level.LOW, Level.HIGH, Level.SEVERE, Level.MODERATE])
         s = summarize(assessed)
-        expected_miles = {Level.LOW: 0.0, Level.MODERATE: 20.0, Level.HIGH: 50.0,
-                          Level.SEVERE: 50.0, Level.NO_TRAVEL: 0.0}
+        # Half of each neighbouring gap: 0 mi counts 25, 50 mi counts 25 + 25,
+        # 100 mi counts 25 + 10, 120 mi counts 10.
+        expected_miles = {Level.LOW: 25.0, Level.MODERATE: 10.0, Level.HIGH: 50.0,
+                          Level.SEVERE: 35.0, Level.NO_TRAVEL: 0.0}
         for level, miles in expected_miles.items():
             with self.subTest(level=level.label):
                 self.assertAlmostEqual(s.miles_by_level[level], miles, places=6)
-        # (0*0 + 2*50 + 3*50 + 1*20) / 120 = 270 / 120
-        self.assertAlmostEqual(s.average_risk, 2.25, places=9)
+        # (0*25 + 2*50 + 3*35 + 1*10) / 120 = 215 / 120
+        self.assertAlmostEqual(s.average_risk, 215 / 120, places=9)
         self.assertAlmostEqual(s.distance_mi, 120.0, delta=0.01)
         self.assertAlmostEqual(sum(s.miles_by_level.values()), s.distance_mi, delta=0.01)
         self.assertEqual(s.travel_time_s, 7200.0)
@@ -157,8 +159,48 @@ class Summary(unittest.TestCase):
     def test_no_travel_at_the_origin_marks_the_route(self):
         s = summarize(self.assess(origin_wind=60.0))
         self.assertTrue(s.has_no_travel)
-        self.assertEqual(s.miles_by_level[Level.NO_TRAVEL], 0.0)  # the origin counts 0 miles
+        self.assertAlmostEqual(s.miles_by_level[Level.NO_TRAVEL], 25.0, places=6)  # half the first gap
         self.assertIsNone(rank_routes([s]).recommended)
+
+
+
+class ReviewerCaseStormAtTheDestination(unittest.TestCase):
+    """The independent review's case: route A is 134.7 mi in 1 h 57 min, route B
+    140.4 mi in 2 h 02 min, and both drive their last 15 mi in Severe wind
+    (50 mph). Each checkpoint counts half of each neighbouring gap, so a
+    route's Severe miles are within half a spacing of the true 15 mi at each
+    end of the storm; the comparison stays at the sampling resolution.
+
+    Expected Severe miles, worked from the rule:
+      10 mi: A 120 (10) + 130 (5 + 2.35) + 134.7 (2.35) = 19.7;
+             B 130 (10) + 140 (5 + 0.2) + 140.4 (0.2) = 15.4.
+      25 mi: A 125 (12.5 + 4.85) + 134.7 (4.85) = 22.2; B 140.4 (7.7) = 7.7.
+      50 mi: A 134.7 (17.35) = 17.35; B 140.4 (20.2) = 20.2.
+    """
+
+    def summary(self, length_mi, travel_s, spacing):
+        points, progress = meridian_route(length_mi, step_mi=0.1, mph=length_mi / travel_s * 3600)
+        cps = build_checkpoints(points, progress, spacing)
+        start = utc(2026, 12, 11, 11)
+        fcs = [forecast(start, 6, wind=50.0 if c.mile >= length_mi - 15 else 0.0) for c in cps]
+        return summarize(assess_checkpoints(cps, fcs, utc(2026, 12, 11, 12), 30_000))
+
+    def test_reviewer_case_134_7_against_140_4(self):
+        expected = {10: (19.7, 15.4, 1), 25: (22.2, 7.7, 1), 50: (17.35, 20.2, 0)}
+        for spacing, (a_severe, b_severe, recommended) in expected.items():
+            with self.subTest(spacing=spacing):
+                a = self.summary(134.7, 7020, spacing)
+                b = self.summary(140.4, 7320, spacing)
+                self.assertAlmostEqual(a.severe_miles, a_severe, delta=0.001)
+                self.assertAlmostEqual(b.severe_miles, b_severe, delta=0.001)
+                self.assertEqual(rank_routes([a, b]).recommended, recommended)
+
+    def test_severe_miles_within_half_a_spacing_of_the_storm(self):
+        for spacing in (10, 25, 50):
+            for length in (134.7, 140.4):
+                with self.subTest(spacing=spacing, length=length):
+                    s = self.summary(length, 7200, spacing)
+                    self.assertLessEqual(abs(s.severe_miles - 15.0), spacing / 2 + 0.001)
 
 
 if __name__ == "__main__":

@@ -6,11 +6,10 @@ from datetime import datetime, timedelta
 
 from rest_framework import serializers
 
-from . import clock
+from . import clock, weather
 from .geo import in_us
 
 # Open-Meteo forecasts reach 16 days; a departure later than that cannot be scored.
-FORECAST_DAYS = 16
 # A local time more than this far behind UTC now is in the past in every US zone
 # (the westernmost, Hawaii, is UTC-10). The exact check runs once the origin's
 # offset is known from the routing response.
@@ -49,9 +48,9 @@ class RoutesRequestSerializer(serializers.Serializer):
         now = clock.now_utc().replace(tzinfo=None)
         if local < now - MAX_US_OFFSET:
             raise serializers.ValidationError("The departure time is in the past.")
-        if local > now + timedelta(days=FORECAST_DAYS):
+        if local > now + timedelta(days=weather.FORECAST_DAYS):
             raise serializers.ValidationError(
-                f"The departure must be within {FORECAST_DAYS} days, the reach of the weather forecast.")
+                f"The departure must be within {weather.FORECAST_DAYS} days, the reach of the weather forecast.")
         return local
 
     def validate_load_lb(self, value):

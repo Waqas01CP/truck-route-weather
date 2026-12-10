@@ -8,6 +8,12 @@ important locations first: one batch to learn the allowance, then as many
 further batches, concurrently, as the allowance covers. Locations it cannot
 fetch now are returned as pending with the reset time, never dropped.
 
+Open-Meteo also limits calls per hour, day and month; its headers report only
+the minute. A refusal's `reason` text names the limit: a minute refusal is
+pending until the reset; an hourly, daily or monthly one fails with that
+cause and the earliest time it may clear, and this process stops calling
+until then.
+
 Requests use GET only, stay under the URL length at which Open-Meteo answers
 414, ask for the scored variables in mph and inches, in UTC, and only for the
 hours needed. An in-process cache keyed by exact location avoids paying twice
@@ -91,12 +97,47 @@ class FetchResult:
     retry_at: Optional[datetime] = None  # when the allowance resets
     failed: list = field(default_factory=list)  # Locations whose request failed
     error: Optional[str] = None  # why they failed, for the user
+    cause: Optional[str] = None  # "allowance_hour", "allowance_day" or "allowance_month" when that is why
+    retry_after: Optional[datetime] = None  # with `cause`: the earliest time it may clear
     calls: int = 0  # locations charged by Open-Meteo in this fetch
 
 
 class _RateLimited(Exception):
-    def __init__(self, reset_at: datetime):
+    def __init__(self, reset_at: datetime, period: str = "minute"):
         self.reset_at = reset_at
+        self.period = period
+
+
+PERIOD_WORDS = (("month", ("monthly", "month")), ("day", ("daily", "tomorrow", " day")),
+                ("hour", ("hourly", "hour")), ("minute", ("minutely", "minute")))
+
+
+def refusal_period(reason: str) -> str:
+    """Which limit a refusal names: minute, hour, day or month. A reason that
+    names none is taken as the minute limit, the only one the headers report."""
+    text = f" {reason.lower()}"
+    for period, words in PERIOD_WORDS:
+        if any(w in text for w in words):
+            return period
+    return "minute"
+
+
+def clears_at(period: str, now: datetime) -> datetime:
+    """The earliest time a refused hourly, daily or monthly allowance may clear
+    (the start of the next UTC hour, day or month)."""
+    now = now.astimezone(timezone.utc)
+    if period == "hour":
+        return now.replace(minute=0, second=0, microsecond=0) + HOUR
+    if period == "day":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return (first + timedelta(days=32)).replace(day=1)
+
+
+def blocked_message(period: str, until: datetime) -> str:
+    word = {"hour": "hourly", "day": "daily", "month": "monthly"}[period]
+    return (f"The weather service's {word} allowance for this server is used up, so weather cannot "
+            f"load now. It may clear after {until:%H:%M} UTC on {until:%a %d %b}; try again then.")
 
 
 class _Failed(Exception):
@@ -113,6 +154,7 @@ def horizon(now: datetime) -> tuple[datetime, datetime]:
 
 _state_lock = threading.Lock()
 _allowance = {"remaining": None, "reset_at": None}
+_blocked = {"period": None, "until": None}  # an hourly, daily or monthly refusal
 
 
 def _known_allowance(now: datetime) -> tuple[Optional[float], Optional[datetime]]:
@@ -135,10 +177,25 @@ def _record_allowance(remaining: Optional[float], reset_at: Optional[datetime]) 
             _allowance["remaining"] = remaining if known is None else min(known, remaining)
 
 
+def _known_block(now: datetime) -> tuple[Optional[str], Optional[datetime]]:
+    with _state_lock:
+        until = _blocked["until"]
+        if until is None or until <= now:
+            return None, None
+        return _blocked["period"], until
+
+
+def _record_block(period: str, until: datetime) -> None:
+    with _state_lock:
+        if _blocked["until"] is None or until > _blocked["until"]:
+            _blocked.update(period=period, until=until)
+
+
 def reset_state() -> None:
-    """Forget the cache and the known allowance (tests)."""
+    """Forget the cache, the known allowance and any block (tests)."""
     with _state_lock:
         _allowance.update(remaining=None, reset_at=None)
+        _blocked.update(period=None, until=None)
     with _cache_lock:
         _cache.clear()
 
@@ -238,7 +295,12 @@ def _request(batch: Sequence[Need]) -> tuple[dict, Optional[float], Optional[dat
     now = clock.now_utc()
     remaining = _header(headers, "X-RateLimit-Remaining")
     if status == 429 or (status != 200 and b"limit" in body.lower()):
-        raise _RateLimited(_reset_at(headers, now))
+        try:
+            reason = str(json.loads(body).get("reason") or "")
+        except (ValueError, AttributeError):
+            reason = body.decode("utf-8", "replace")[:300]
+        period = refusal_period(reason)
+        raise _RateLimited(_reset_at(headers, now) if period == "minute" else clears_at(period, now), period)
     if status != 200:
         raise _Failed(f"The weather service returned an error ({status}).")
     try:
@@ -273,7 +335,9 @@ def fetch(needs: Sequence[Need], reserve: int = 0) -> FetchResult:
 
     Every location ends in exactly one of: result.series (fetched or cached),
     result.pending (allowance used up; retry at result.retry_at) or
-    result.failed (the request failed; result.error says why).
+    result.failed (the request failed, or an hourly, daily or monthly allowance
+    is used up; result.error says why, and result.cause and result.retry_after
+    name the allowance and when it may clear).
     """
     result = FetchResult()
     todo = []
@@ -283,8 +347,13 @@ def fetch(needs: Sequence[Need], reserve: int = 0) -> FetchResult:
             result.series[need.location] = hit
         else:
             todo.append(need)
-    groups = batches(todo)
     now = clock.now_utc()
+    period, until = _known_block(now)
+    if period is not None and todo:
+        _blocked_result(result, period, until)
+        result.failed.extend(n.location for n in todo)
+        return result
+    groups = batches(todo)
     remaining, reset_at = _known_allowance(now)
     retry_at = None
 
@@ -314,6 +383,11 @@ def fetch(needs: Sequence[Need], reserve: int = 0) -> FetchResult:
                 series_map, left, reset, cost = future.result()
             except _RateLimited as exc:
                 limited = True
+                if exc.period != "minute":
+                    _record_block(exc.period, exc.reset_at)
+                    _blocked_result(result, exc.period, exc.reset_at)
+                    result.failed.extend(n.location for n in group)
+                    continue
                 retry_at = exc.reset_at if retry_at is None else max(retry_at, exc.reset_at)
                 _record_allowance(0.0, exc.reset_at)
                 result.pending.extend(n.location for n in group)
@@ -343,3 +417,9 @@ def fetch(needs: Sequence[Need], reserve: int = 0) -> FetchResult:
         retry_at = reset_at or now + timedelta(seconds=DEFAULT_WINDOW_S)
     result.retry_at = retry_at if result.pending else None
     return result
+
+
+def _blocked_result(result: FetchResult, period: str, until: datetime) -> None:
+    result.error = blocked_message(period, until)
+    result.cause = f"allowance_{period}"
+    result.retry_after = until

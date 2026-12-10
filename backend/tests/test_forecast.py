@@ -3,8 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from risk.bands import Level, classify_rain
-from risk.forecast import (ForecastUnavailable, HourlyForecast, precipitation_hour, reading_at,
-                           wind_hour)
+from risk.forecast import ForecastUnavailable, HourlyForecast, precipitation_hour, reading_at, wind_hour
 from risk.geometry import build_checkpoints
 from risk.ranking import assess_checkpoints
 from tests.support import forecast, meridian_route, utc

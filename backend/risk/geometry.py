@@ -11,14 +11,18 @@ each entry sits exactly at the provider's own distance, so checkpoint miles
 agree with the route length the provider reports.
 
 Checkpoints sit at the origin, every N miles, and the destination. Each
-counts the miles since the previous checkpoint; the origin counts 0.
+counts the miles nearest to it: half the gap back to the previous checkpoint
+and half the gap forward to the next (the origin and the destination count
+their one half gap). The counted miles add up to the route length. Weather
+is known only at the checkpoints, so miles at a level are estimates at the
+spacing's resolution; a finer spacing resolves more.
 """
 from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Iterable, Sequence
 
 EARTH_RADIUS_M = 6_371_008.8  # mean Earth radius (IUGG)
 METERS_PER_MILE = 1609.344
@@ -47,7 +51,7 @@ class Checkpoint:
     lat: float
     lon: float
     mile: float  # distance from the origin
-    miles_counted: float  # miles since the previous checkpoint
+    miles_counted: float  # miles nearest this checkpoint (half of each neighbouring gap)
     travel_time_s: float  # from departure
 
     @property
@@ -142,21 +146,32 @@ def checkpoint_distances_m(route_length_m: float, spacing_mi: float) -> list[flo
     return out
 
 
+def build_checkpoints_by_spacing(points: Sequence[Point], progress: Sequence[ProgressEntry],
+                                 spacings: Iterable[float]) -> dict:
+    """Checkpoints for each spacing, {spacing: [Checkpoint, ...]}, with the
+    route's distances computed once for all of them."""
+    cumulative = cumulative_distances_m(points, progress)
+    out = {}
+    for spacing in spacings:
+        distances = checkpoint_distances_m(cumulative[-1], spacing)
+        last = len(distances) - 1
+        checkpoints = []
+        for index, d in enumerate(distances):
+            back = (d - distances[index - 1]) / 2 if index > 0 else 0.0
+            forward = (distances[index + 1] - d) / 2 if index < last else 0.0
+            lat, lon = _position_at(d, points, cumulative)
+            checkpoints.append(Checkpoint(
+                index=index,
+                lat=lat,
+                lon=lon,
+                mile=d / METERS_PER_MILE,
+                miles_counted=(back + forward) / METERS_PER_MILE,
+                travel_time_s=travel_time_at(d, progress),
+            ))
+        out[spacing] = checkpoints
+    return out
+
+
 def build_checkpoints(points: Sequence[Point], progress: Sequence[ProgressEntry],
                       spacing_mi: float) -> list[Checkpoint]:
-    cumulative = cumulative_distances_m(points, progress)
-    distances = checkpoint_distances_m(cumulative[-1], spacing_mi)
-    checkpoints = []
-    previous = 0.0
-    for index, d in enumerate(distances):
-        lat, lon = _position_at(d, points, cumulative)
-        checkpoints.append(Checkpoint(
-            index=index,
-            lat=lat,
-            lon=lon,
-            mile=d / METERS_PER_MILE,
-            miles_counted=(d - previous) / METERS_PER_MILE,
-            travel_time_s=travel_time_at(d, progress),
-        ))
-        previous = d
-    return checkpoints
+    return build_checkpoints_by_spacing(points, progress, [spacing_mi])[spacing_mi]

@@ -1,8 +1,15 @@
 """Checkpoint placement, route distances and travel-time interpolation."""
 import unittest
 
-from risk.geometry import (ProgressEntry, RouteDataError, build_checkpoints,
-                           cumulative_distances_m, haversine_m, travel_time_at)
+from risk.geometry import (
+    ProgressEntry,
+    RouteDataError,
+    build_checkpoints,
+    build_checkpoints_by_spacing,
+    cumulative_distances_m,
+    haversine_m,
+    travel_time_at,
+)
 from tests.support import LON, M_PER_DEGREE, MILE_M, lat_at_mile, meridian_route
 
 
@@ -23,25 +30,26 @@ class Placement(unittest.TestCase):
     def test_120_miles_every_10(self):
         at, counted = self.miles(120, 10)
         self.assertEqual(at, [float(m) for m in range(0, 121, 10)])
-        self.assertEqual(counted, [0.0] + [10.0] * 12)
+        # Each checkpoint counts half of each neighbouring gap.
+        self.assertEqual(counted, [5.0] + [10.0] * 11 + [5.0])
 
     def test_120_miles_every_25(self):
         at, counted = self.miles(120, 25)
         self.assertEqual(at, [0.0, 25.0, 50.0, 75.0, 100.0, 120.0])
-        self.assertEqual(counted, [0.0, 25.0, 25.0, 25.0, 25.0, 20.0])
+        self.assertEqual(counted, [12.5, 25.0, 25.0, 25.0, 22.5, 10.0])
 
     def test_120_miles_every_50(self):
         at, counted = self.miles(120, 50)
         self.assertEqual(at, [0.0, 50.0, 100.0, 120.0])
-        self.assertEqual(counted, [0.0, 50.0, 50.0, 20.0])
+        self.assertEqual(counted, [25.0, 50.0, 35.0, 10.0])
 
     def test_route_shorter_than_the_spacing(self):
         for spacing in (10, 25, 50):
             with self.subTest(spacing=spacing):
-                self.assertEqual(self.miles(7, spacing), ([0.0, 7.0], [0.0, 7.0]))
+                self.assertEqual(self.miles(7, spacing), ([0.0, 7.0], [3.5, 3.5]))
 
     def test_destination_not_repeated_on_an_exact_multiple(self):
-        self.assertEqual(self.miles(100, 50), ([0.0, 50.0, 100.0], [0.0, 50.0, 50.0]))
+        self.assertEqual(self.miles(100, 50), ([0.0, 50.0, 100.0], [25.0, 50.0, 25.0]))
 
     def test_positions_lie_on_the_route_at_their_mile(self):
         points, progress = meridian_route(120)
@@ -56,7 +64,7 @@ class Placement(unittest.TestCase):
         self.assertEqual((cps[0].lat, cps[0].lon), points[0])
         self.assertAlmostEqual(cps[-1].lat, points[-1][0], places=9)
         self.assertTrue(cps[0].is_origin)
-        self.assertEqual(cps[0].miles_counted, 0.0)
+        self.assertAlmostEqual(cps[0].miles_counted, 12.5, places=9)  # half the first gap
 
     def test_counted_miles_sum_to_route_length(self):
         for route_miles in (0.4, 7, 49.99, 120, 1234.5):
@@ -65,6 +73,14 @@ class Placement(unittest.TestCase):
                     points, progress = meridian_route(route_miles, step_mi=0.37)
                     total = sum(c.miles_counted for c in build_checkpoints(points, progress, spacing))
                     self.assertAlmostEqual(total, route_miles, delta=0.01)
+
+
+    def test_every_spacing_at_once_matches_one_at_a_time(self):
+        points, progress = meridian_route(134.7, step_mi=0.37)
+        together = build_checkpoints_by_spacing(points, progress, (10, 25, 50))
+        for spacing in (10, 25, 50):
+            with self.subTest(spacing=spacing):
+                self.assertEqual(together[spacing], build_checkpoints(points, progress, spacing))
 
 
 class ProviderDistances(unittest.TestCase):

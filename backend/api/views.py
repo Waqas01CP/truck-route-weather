@@ -41,7 +41,8 @@ class HeatmapView(APIView):
     def post(self, request):
         with stage(request, "validate"):
             data = payloads.heatmap_request(request.data)
-        return Response(heatmap.build(request, data["lines"], data["load_lb"], data["held"], data["reserve"]))
+        return Response(heatmap.build(request, data["lines"], data["load_lb"], data["held"], data["reserve"],
+                                      data["departure"]))
 
 
 class PlacesView(APIView):

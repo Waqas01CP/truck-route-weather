@@ -7,7 +7,8 @@ from unittest import mock
 from django.test import SimpleTestCase
 
 from api import weather
-from .support import FakeOpenMeteo, fixed_now, fixture
+
+from .support import DAY_REFUSAL, HOUR_REFUSAL, MINUTE_REFUSAL, FakeOpenMeteo, fixed_now, fixture
 
 T0 = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
 NOW = (2026, 12, 10, 12, 0)
@@ -124,3 +125,63 @@ class Allowance(WeatherCase):
         self.fetch(fake, needs(5))
         self.fetch(fake, needs(5))
         self.assertEqual(fake.requests, [5])
+
+
+class RefusalReasons(SimpleTestCase):
+    """Open-Meteo's headers report only the minute; the refusal's reason names the limit."""
+
+    def test_period_named_in_the_reason(self):
+        from api.weather import refusal_period
+        cases = {MINUTE_REFUSAL: "minute", HOUR_REFUSAL: "hour", DAY_REFUSAL: "day",
+                 "Monthly API request limit exceeded.": "month", "Too many requests": "minute", "": "minute"}
+        for reason, period in cases.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(refusal_period(reason), period)
+
+    def test_when_a_longer_limit_may_clear(self):
+        from api.weather import clears_at
+        now = datetime(2026, 12, 31, 21, 17, 5, tzinfo=timezone.utc)
+        self.assertEqual(clears_at("hour", now), datetime(2026, 12, 31, 22, tzinfo=timezone.utc))
+        self.assertEqual(clears_at("day", now), datetime(2027, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(clears_at("month", now), datetime(2027, 1, 1, tzinfo=timezone.utc))
+
+    def need(self):
+        start = datetime(2026, 12, 10, 13, tzinfo=timezone.utc)
+        return [weather.Need((41.0, -93.0), start, start)]
+
+    def test_minute_refusal_is_pending_until_the_reset(self):
+        weather.reset_state()
+        with FakeOpenMeteo(refuse=MINUTE_REFUSAL).patch(), fixed_now(2026, 12, 10, 12, 20):
+            result = weather.fetch(self.need())
+        self.assertEqual((len(result.pending), len(result.failed), result.cause), (1, 0, None))
+
+    def test_hourly_refusal_fails_with_its_cause_and_stops_calling(self):
+        weather.reset_state()
+        fake = FakeOpenMeteo(refuse=HOUR_REFUSAL)
+        with fake.patch(), fixed_now(2026, 12, 10, 12, 20):
+            result = weather.fetch(self.need())
+            again = weather.fetch(self.need())
+        self.assertEqual((len(result.pending), len(result.failed)), (0, 1))
+        self.assertEqual(result.cause, "allowance_hour")
+        self.assertEqual(result.retry_after, datetime(2026, 12, 10, 13, tzinfo=timezone.utc))
+        self.assertIn("hourly allowance", result.error)
+        self.assertIn("13:00 UTC", result.error)
+        self.assertEqual(len(fake.urls), 1)  # the second fetch made no call
+        self.assertEqual((again.cause, len(again.failed)), ("allowance_hour", 1))
+
+    def test_daily_refusal_fails_until_midnight_utc(self):
+        weather.reset_state()
+        with FakeOpenMeteo(refuse=DAY_REFUSAL).patch(), fixed_now(2026, 12, 10, 12, 20):
+            result = weather.fetch(self.need())
+        self.assertEqual(result.cause, "allowance_day")
+        self.assertEqual(result.retry_after, datetime(2026, 12, 11, tzinfo=timezone.utc))
+        self.assertIn("daily allowance", result.error)
+
+    def test_calls_resume_once_the_block_may_have_cleared(self):
+        weather.reset_state()
+        with FakeOpenMeteo(refuse=HOUR_REFUSAL).patch(), fixed_now(2026, 12, 10, 12, 20):
+            weather.fetch(self.need())
+        fake = FakeOpenMeteo()
+        with fake.patch(), fixed_now(2026, 12, 10, 13, 0, 1):
+            result = weather.fetch(self.need())
+        self.assertEqual((len(result.series), result.cause, len(fake.urls)), (1, None, 1))
