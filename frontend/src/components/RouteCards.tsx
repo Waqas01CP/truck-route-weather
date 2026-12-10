@@ -15,7 +15,7 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
 import type { Route, RouteRisk } from "../api/types";
-import { duration, localTime, localTimeWithZone, miles, zoneLabel } from "../format";
+import { duration, exact, localTime, localTimeWithZone, miles, zoneLabel } from "../format";
 import { LEVEL_FILL, LEVEL_INK, LEVELS, LEVEL_SHORT, ROUTE_COLORS, routeLetter } from "../levels";
 import { currentResult, offsetMinutes, scored } from "../state/selectors";
 import type { TripState } from "../state/trip";
@@ -90,9 +90,9 @@ function CheckpointTable({ route, risk, offset, onSelect }: {
             <TableRow key={i} hover onClick={() => onSelect(i)} sx={{ cursor: "pointer" }}>
               <TableCell>{c.mile.toFixed(0)}</TableCell>
               <TableCell>{localTime(c.eta, offset)}</TableCell>
-              <TableCell>{Math.round(c.wind_mph)}</TableCell>
-              <TableCell>{c.rain_in.toFixed(2)}</TableCell>
-              <TableCell>{c.snow_in.toFixed(2)}</TableCell>
+              <TableCell>{exact(c.wind_mph, 1)}</TableCell>
+              <TableCell>{exact(c.rain_in, 3)}</TableCell>
+              <TableCell>{exact(c.snow_in, 3)}</TableCell>
               <TableCell><LevelBadge level={c.level} /></TableCell>
             </TableRow>
           ))}
@@ -138,6 +138,9 @@ export function RouteCards({ state, onSelect, onSelectCheckpoint }: Props) {
                 <Typography variant="body2" color="text.secondary">
                   Arrives {localTimeWithZone(arrival(data.departure.utc, route.travel_time_s), offset)}, origin time
                 </Typography>
+                <Typography variant="caption" color="text.secondary" component="p">
+                  Driving time without stops: rest breaks are not included.
+                </Typography>
                 {risk ? <LevelBar risk={risk} /> : (
                   <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
                     {result ? WAITING[result.state] ?? "" : state.risk.status === "error" ? "Weather failed" : "Scoring weather…"}
@@ -158,8 +161,9 @@ export function RouteCards({ state, onSelect, onSelectCheckpoint }: Props) {
   );
 }
 
-// Times are shown in the origin's local time (D24), so the arrival is computed
-// from the departure rather than read with the destination's offset.
+// Every time on the page is in the origin's local time (one zone for the whole
+// trip), so the arrival is computed from the departure rather than read with
+// the destination's offset.
 function arrival(departureUtc: string, travelSeconds: number): string {
   return new Date(Date.parse(departureUtc) + travelSeconds * 1000).toISOString();
 }

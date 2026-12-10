@@ -1,5 +1,7 @@
 // Heatmap toggle, hour slider with clock labels in the origin's time, legend,
 // and the heatmap's own state (loading, pending with when, failed, missing).
+// The 48 hours start at the departure (or now, when the departure has passed).
+// A failure shows even while the heatmap is switched off.
 import type { ReactElement } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -22,6 +24,7 @@ interface Props {
   heat: CallState<HeatmapResponse>;
   hasRoutes: boolean;
   waitingForRisk: boolean;
+  riskFailed: boolean;
   on: boolean;
   hour: number;
   offsetMinutes: number;
@@ -54,11 +57,17 @@ export function HeatControls(p: Props) {
   const hours = data?.hours ?? [];
   const label = (h: number) => (hours[h] ? localTime(hours[h], p.offsetMinutes) : "");
   const marks = [0, 12, 24, 36, 48].map((h) => ({ value: h, label: hours[h] ? `+${h} h` : "" }));
+  const from = data?.anchor === "departure" ? "from departure" : "from now";
+  const retry = <Button size="small" color="inherit" onClick={p.onRetry}>Try again</Button>;
 
   let status: ReactElement | null = null;
+  let failed = false;
   if (p.heat.status === "error" && p.heat.error) {
-    status = <Alert severity="error" action={<Button size="small" color="inherit" onClick={p.onRetry}>Try again</Button>}>
-      {p.heat.error.message}</Alert>;
+    status = <Alert severity="error" action={retry}>{p.heat.error.message}</Alert>;
+    failed = true;
+  } else if (!data && p.waitingForRisk && p.riskFailed) {
+    status = <Typography variant="caption">The heatmap waits for the checkpoints' weather, which could not be
+      loaded. Use Try again on the weather message.</Typography>;
   } else if (!data && p.waitingForRisk) {
     status = <Typography variant="caption">The heatmap loads after the checkpoints' weather.</Typography>;
   } else if (!data && p.heat.status === "loading") {
@@ -73,8 +82,8 @@ export function HeatControls(p: Props) {
       </Alert>
     );
   } else if (data?.state === "failed") {
-    status = <Alert severity="error" action={<Button size="small" color="inherit" onClick={p.onRetry}>Try again</Button>}>
-      {data.message}</Alert>;
+    status = <Alert severity="error" action={retry}>{data.message}</Alert>;
+    failed = true;
   }
 
   return (
@@ -88,7 +97,7 @@ export function HeatControls(p: Props) {
           {data && hours.length > 0 && (
             <>
               <Typography variant="body2" aria-live="polite">
-                <strong>{localTimeWithZone(hours[p.hour], p.offsetMinutes)}</strong>, +{p.hour} h, origin time
+                <strong>{localTimeWithZone(hours[p.hour], p.offsetMinutes)}</strong>, +{p.hour} h {from}, origin time
               </Typography>
               <Box sx={{ px: 1, pb: 2 }}>
               <Slider
@@ -98,17 +107,18 @@ export function HeatControls(p: Props) {
                 step={1}
                 marks={marks}
                 onChange={(_, v) => p.onHour(v as number)}
-                getAriaValueText={(h) => `${label(h)} ${zoneLabel(p.offsetMinutes)}`}
+                getAriaValueText={(h) => `+${h} h ${from}, ${label(h)} ${zoneLabel(p.offsetMinutes)}`}
                 aria-label="Forecast hour"
               />
               </Box>
               <Legend />
-              {data.notice && <Typography variant="caption">{data.notice.message}</Typography>}
+              {(data.notices ?? []).map((n) => <Typography key={n.code} variant="caption">{n.message}</Typography>)}
             </>
           )}
           {status}
         </Stack>
       )}
+      {!p.on && failed && status}
     </Paper>
   );
 }

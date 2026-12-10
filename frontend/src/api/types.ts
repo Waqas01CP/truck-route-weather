@@ -31,10 +31,15 @@ export interface Route {
   checkpoints: Record<SpacingKey, RouteCheckpoint[]>;
 }
 
+export type AllowanceCause = "allowance_hour" | "allowance_day" | "allowance_month";
+
 export interface Notice {
   code: string;
   message: string;
   retry_at?: string;
+  from?: string;
+  cause?: AllowanceCause;
+  retry_after?: string;
 }
 
 export interface WeatherPlan {
@@ -51,6 +56,7 @@ export interface RoutesResponse {
   routes: Route[];
   notices: Notice[];
   weather_plan: WeatherPlan;
+  signatures: { checkpoints: string; lines: string };
 }
 
 export interface ScoredCheckpoint {
@@ -111,6 +117,8 @@ export interface ProblemSpacing {
   state: "failed" | "beyond_forecast" | "weather_missing";
   message: string;
   missing?: number;
+  cause?: AllowanceCause;
+  retry_after?: string;
 }
 
 export type SpacingResult = ScoredSpacing | PendingSpacing | ProblemSpacing;
@@ -124,6 +132,7 @@ export interface RiskResponse {
   outstanding: number;
   retry_at?: string;
   weather?: unknown[];
+  weather_signature?: string;
 }
 
 export interface HeatmapResponse {
@@ -131,6 +140,7 @@ export interface HeatmapResponse {
   cell_deg: number;
   cells: [number, number][];
   start: string;
+  anchor: "departure" | "now";
   hours: string[];
   levels: string[];
   loaded: number;
@@ -139,8 +149,11 @@ export interface HeatmapResponse {
   state: "complete" | "pending" | "failed";
   retry_at?: string;
   message?: string;
-  notice?: Notice;
+  cause?: AllowanceCause;
+  retry_after?: string;
+  notices: Notice[];
   held?: { start: string; cells: Record<string, string> };
+  held_signature?: string;
 }
 
 export interface TripInput {

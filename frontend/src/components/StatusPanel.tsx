@@ -73,7 +73,10 @@ export function StatusPanel({ state, onRetry }: Props) {
   }
 
   const label = `${state.spacing}-mile checkpoints`;
-  if (result?.state === "pending") {
+  // Once automatic retries have stopped (an error is shown), pending is not
+  // described as retrying.
+  const retrying = risk.status !== "error";
+  if (result?.state === "pending" && retrying) {
     items.push(
       <Alert key="pending" severity="info">
         <AlertTitle>More weather is loading for the {label}</AlertTitle>
@@ -116,7 +119,7 @@ export function StatusPanel({ state, onRetry }: Props) {
     const others = SPACINGS.filter((s) => s !== state.spacing)
       .map((s) => ({ s, r: risk.data!.spacings[String(s) as SpacingKey] }))
       .filter(({ r }) => r.state === "pending");
-    if (others.length && risk.data.retry_at) {
+    if (others.length && risk.data.retry_at && retrying) {
       items.push(
         <Alert key="others-pending" severity="info" variant="outlined">
           Weather for the {others.map(({ s }) => `${s}-mile`).join(" and ")} checkpoints is still loading;

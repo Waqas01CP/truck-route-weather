@@ -40,12 +40,26 @@ export function miles(value: number, digits = 1): string {
   return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} mi`;
 }
 
+/**
+ * The value with at least `minDigits` decimals, and more (up to 6) when it
+ * needs them to be shown exactly. A shown value is then the value that was
+ * scored, so it never sits on the other side of a level's boundary: 54.6 mph
+ * shows as 54.6 (Severe), not 55 (the No Travel threshold).
+ */
+export function exact(value: number, minDigits: number): string {
+  for (let d = minDigits; d < 6; d++) {
+    const text = value.toFixed(d);
+    if (Number(text) === value) return text;
+  }
+  return value.toFixed(6);
+}
+
 export function inchesPerHour(value: number): string {
-  return `${value.toFixed(2)} in/hr`;
+  return `${exact(value, 3)} in/hr`;
 }
 
 export function mph(value: number): string {
-  return `${Math.round(value)} mph`;
+  return `${exact(value, 1)} mph`;
 }
 
 /** Seconds from now until an ISO time, at least 0. */

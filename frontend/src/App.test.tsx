@@ -36,9 +36,7 @@ describe("planning a trip", () => {
     await user.click(screen.getByRole("button", { name: "Plan trip" }));
 
     await screen.findByText("Recommended for 10-mile checkpoints");
-    expect(api.routes).toHaveBeenCalledWith(expect.objectContaining({
-      origin: expect.objectContaining({ label: "Des Moines, IA" }), loadLb: 40000,
-    }));
+    expect(api.routes.mock.calls[0][0]).toMatchObject({ origin: { label: "Des Moines, IA" }, loadLb: 40000 });
     const routes = screen.getByLabelText("Routes");
     expect(within(routes).getAllByText(/^Route [ABC]$/)).toHaveLength(3);
     await waitFor(() => expect(api.heatmap).toHaveBeenCalledTimes(1));

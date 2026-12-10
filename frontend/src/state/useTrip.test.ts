@@ -31,7 +31,10 @@ describe("calling order", () => {
     expect(api.risk).toHaveBeenCalledTimes(1);
     expect(api.heatmap).toHaveBeenCalledTimes(1);
     expect(api.heatmap.mock.calls[0][0]).toMatchObject({ reserve: fx.routes().weather_plan.checkpoint_locations });
-    expect(api.risk.mock.calls[0][0]).toMatchObject({ selected_spacing: 10, departure_utc: "2026-12-11T14:00:00Z" });
+    expect(api.risk.mock.calls[0][0]).toMatchObject({ selected_spacing: 10, departure_utc: "2026-12-11T14:00:00Z",
+                                                      signature: fx.routes().signatures.checkpoints });
+    expect(api.heatmap.mock.calls[0][0]).toMatchObject({ signature: fx.routes().signatures.lines,
+                                                         departure_utc: "2026-12-11T14:00:00Z" });
     expect(result.current.state.risk.data?.spacings["10"].state).toBe("scored");
     expect(result.current.state.heat.data?.state).toBe("complete");
   });
@@ -60,6 +63,7 @@ describe("calling order", () => {
     await flush();
     expect(api.risk).toHaveBeenCalledTimes(2);
     expect(api.risk.mock.calls[1][0].weather).toEqual(pending.weather);
+    expect(api.risk.mock.calls[1][0].weather_signature).toBe(pending.weather_signature);
     expect(result.current.state.risk.data?.spacings["25"].state).toBe("scored");
   });
 
@@ -72,7 +76,7 @@ describe("calling order", () => {
     await act(async () => { vi.advanceTimersByTime(12_000); });
     await flush();
     expect(api.heatmap).toHaveBeenCalledTimes(2);
-    expect(api.heatmap.mock.calls[1][0]).toMatchObject({ held: heat.held, reserve: 0 });
+    expect(api.heatmap.mock.calls[1][0]).toMatchObject({ held: heat.held, held_signature: heat.held_signature, reserve: 0 });
     expect(result.current.state.heat.data?.state).toBe("complete");
   });
 

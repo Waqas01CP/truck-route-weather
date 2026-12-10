@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { duration, localTime, localTimeWithZone, zoneLabel } from "./format";
+import { duration, exact, inchesPerHour, localTime, localTimeWithZone, mph, zoneLabel } from "./format";
 import { checkpointFeatures, heatColor, heatFeatures, routeFeatures } from "./map/layers";
 import { reasonText } from "./reason";
 import { fx } from "./test/fixtures";
@@ -88,5 +88,42 @@ describe("map layers", () => {
     expect(Object.keys(fc.features[0].properties ?? {})).toHaveLength(49);
     expect(fc.features[0].properties?.h7).toBe(heat.levels[7][0]);
     expect(JSON.stringify(heatColor(7))).toContain('"h7"');
+  });
+});
+
+describe("shown values never contradict their level (review finding 7)", () => {
+  it("reviewer examples: 54.6 mph, 34.6 mph and 0.254 in/hr show as scored", () => {
+    expect(mph(54.6)).toBe("54.6 mph"); // Severe; 55 would read as No Travel
+    expect(mph(34.6)).toBe("34.6 mph"); // Moderate; 35 would read as High
+    expect(inchesPerHour(0.254)).toBe("0.254 in/hr"); // High; 0.25 is Moderate
+  });
+
+  it("more digits when the value needs them, never rounded across a boundary", () => {
+    expect(exact(0.2505, 3)).toBe("0.2505");
+    expect(exact(34.99, 1)).toBe("34.99");
+    expect(exact(40, 1)).toBe("40.0");
+    expect(inchesPerHour(0)).toBe("0.000 in/hr");
+  });
+});
+
+describe("reason numbers never read as equal when they decided", () => {
+  it("miles to the thousandth when tenths are equal", () => {
+    expect(reasonText([{ key: "severe_miles", recommended: 10.0, other: 10.001, other_id: "r1" }], letter))
+      .toBe("Fewer Severe miles than Route B: 10.000 mi against 10.001 mi.");
+  });
+
+  it("average risk to four places when two are equal", () => {
+    expect(reasonText([{ key: "average_risk", recommended: 0.0301, other: 0.0304, other_id: "r1" }], letter))
+      .toContain("0.0301 against 0.0304");
+  });
+
+  it("seconds when the minutes are equal", () => {
+    expect(reasonText([{ key: "travel_time", recommended: 7020.2, other: 7041, other_id: "r1" }], letter))
+      .toBe("Same risk as Route B, shorter travel time: 1 h 57 min 00 s against 1 h 57 min 21 s.");
+  });
+
+  it("one decimal is enough when it already differs", () => {
+    expect(reasonText([{ key: "severe_miles", recommended: 12.4, other: 30.1, other_id: "r1" }], letter))
+      .toBe("Fewer Severe miles than Route B: 12.4 mi against 30.1 mi.");
   });
 });

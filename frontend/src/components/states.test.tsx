@@ -169,7 +169,7 @@ describe("spacing switch", () => {
 
 describe("heatmap controls", () => {
   const base = {
-    hasRoutes: true, waitingForRisk: false, on: true, hour: 0, offsetMinutes: -360,
+    hasRoutes: true, waitingForRisk: false, riskFailed: false, on: true, hour: 0, offsetMinutes: -360,
     onToggle: () => {}, onHour: () => {}, onRetry: () => {},
   };
   const heat = (data: HeatmapResponse) => ({ status: "done" as const, data });
@@ -178,7 +178,7 @@ describe("heatmap controls", () => {
     const data = fx.heatComplete();
     render(<HeatControls {...base} heat={heat(data)} />);
     expect(screen.getByRole("slider", { name: "Forecast hour" })).toBeInTheDocument();
-    expect(screen.getByText(/\+0 h, origin time/)).toBeInTheDocument();
+    expect(screen.getByText(/\+0 h from now, origin time/)).toBeInTheDocument();
     const legend = screen.getByRole("list", { name: "Heatmap legend" });
     for (const level of LEVELS) expect(within(legend).getByText(level)).toBeInTheDocument();
     expect(within(legend).getByText("Loading")).toBeInTheDocument();
@@ -200,5 +200,55 @@ describe("heatmap controls", () => {
   it("waiting for the checkpoints first", () => {
     render(<HeatControls {...base} waitingForRisk heat={{ status: "idle" }} />);
     expect(screen.getByText(/loads after the checkpoints' weather/)).toBeInTheDocument();
+  });
+
+  it("waiting for checkpoints whose weather failed says so", () => {
+    render(<HeatControls {...base} waitingForRisk riskFailed heat={{ status: "idle" }} />);
+    expect(screen.getByText(/waits for the checkpoints' weather, which could not be/)).toBeInTheDocument();
+    expect(screen.queryByText(/loads after the checkpoints' weather/)).not.toBeInTheDocument();
+  });
+
+  it("hours count from the departure when the window starts there", () => {
+    const data = fx.heatComplete();
+    data.anchor = "departure";
+    render(<HeatControls {...base} heat={heat(data)} />);
+    expect(screen.getByText(/\+0 h from departure, origin time/)).toBeInTheDocument();
+  });
+
+  it("a failure shows even with the heatmap switched off", () => {
+    render(<HeatControls {...base} on={false} heat={heat(fx.heatFailed())} />);
+    expect(screen.getByText(/Part of the heatmap is not available/)).toBeInTheDocument();
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+  });
+
+  it("a stopped retry shows even with the heatmap switched off", () => {
+    const error = new ApiFailure("weather_stalled", "Weather has not loaded after 3 automatic tries.");
+    render(<HeatControls {...base} on={false} heat={{ status: "error", error }} />);
+    expect(screen.getByText("Weather has not loaded after 3 automatic tries.")).toBeInTheDocument();
+  });
+});
+
+describe("arrival times", () => {
+  it("say that rest breaks are not included", () => {
+    render(<Panel state={trip(fx.routes(), fx.riskScored())} />);
+    expect(screen.getAllByText("Driving time without stops: rest breaks are not included.")).toHaveLength(3);
+  });
+});
+
+describe("weather that stopped retrying", () => {
+  it("is not described as retrying", () => {
+    const state = trip(fx.routes(), fx.riskPending());
+    state.risk = { ...state.risk, status: "error", error: new ApiFailure("weather_stalled", "Stopped.") };
+    render(<Panel state={state} />);
+    expect(screen.getByText("Stopped.")).toBeInTheDocument();
+    expect(screen.queryByText(/retrying automatically/)).not.toBeInTheDocument();
+  });
+
+  it("an hourly allowance used up names the cause", () => {
+    const risk = fx.riskFailed();
+    const message = "The weather service's hourly allowance for this server is used up, so weather cannot load now.";
+    for (const s of Object.values(risk.spacings)) Object.assign(s, { message, cause: "allowance_hour" });
+    render(<Panel state={trip(fx.routes(), risk)} />);
+    expect(screen.getByText(message)).toBeInTheDocument();
   });
 });

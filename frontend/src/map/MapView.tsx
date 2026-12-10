@@ -1,5 +1,5 @@
 // The map: routes, checkpoints coloured and lettered by level, a popup for the
-// selected checkpoint, and the heatmap. Data is uploaded when an answer
+// selected checkpoint, a route's summary when its line is clicked, and the heatmap. Data is uploaded when an answer
 // arrives; the slider and the route selection change paint only.
 import { useEffect, useRef, useState } from "react";
 import {
@@ -14,8 +14,7 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 
 import type { HeatmapResponse, Route, ScoredSpacing, Spacing } from "../api/types";
-import { inchesPerHour, localTimeWithZone, miles, mph } from "../format";
-import { LEVEL_FILL, LEVEL_INK, levelName, routeLetter } from "../levels";
+import { checkpointPopup, routeSummaryPopup } from "./popups";
 import { boundsOf, CHECKPOINT_COLOR, checkpointFeatures, heatColor, heatFeatures, heatOpacity, routeFeatures, routeWidth } from "./layers";
 
 export const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
@@ -77,47 +76,11 @@ function addLayers(map: MapLibreMap) {
 
 const START = { center: [-98.5, 39.5] as [number, number], zoom: 3.3 };
 
-function popupContent(route: Route, routeIndex: number, spacing: Spacing, index: number,
-                      result: ScoredSpacing | undefined, offset: number): HTMLElement {
-  const key = String(spacing) as "10" | "25" | "50";
-  const base = route.checkpoints[key][index];
-  const scored = result?.routes.find((r) => r.id === route.id)?.checkpoints[index];
-  const root = document.createElement("div");
-  root.style.font = "13px system-ui, sans-serif";
-  root.style.minWidth = "190px";
-  const line = (text: string, bold = false) => {
-    const p = document.createElement("div");
-    p.textContent = text;
-    if (bold) p.style.fontWeight = "600";
-    root.appendChild(p);
-    return p;
-  };
-  line(`Route ${routeLetter(routeIndex)}, mile ${base.mile.toFixed(0)}`, true);
-  line(`ETA ${localTimeWithZone(scored?.eta ?? base.eta, offset)}, origin time`);
-  if (!scored) {
-    line("Weather for this checkpoint is still loading or unavailable; no level yet.");
-    return root;
-  }
-  const rows: [string, string, number][] = [
-    ["Wind", mph(scored.wind_mph), scored.levels[0]],
-    ["Rain", inchesPerHour(scored.rain_in), scored.levels[1]],
-    ["Snow", inchesPerHour(scored.snow_in), scored.levels[2]],
-  ];
-  for (const [name, value, level] of rows) line(`${name}: ${value} (${levelName(level)})`);
-  const overall = line(`Overall: ${levelName(scored.level)}`, true);
-  overall.style.marginTop = "4px";
-  overall.style.padding = "2px 6px";
-  overall.style.borderRadius = "4px";
-  overall.style.background = LEVEL_FILL[scored.level];
-  overall.style.color = LEVEL_INK[scored.level];
-  line(`Counts ${miles(base.miles)} since the previous checkpoint`).style.color = "#666666";
-  return root;
-}
-
 export function MapView(props: MapViewProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const popupRef = useRef<Popup | null>(null);
+  const routePopupRef = useRef<Popup | null>(null);
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const latest = useRef(props);
@@ -147,7 +110,16 @@ export function MapView(props: MapViewProps) {
       map.on("click", "routes-line", (e: MapLayerMouseEvent) => {
         if (map.queryRenderedFeatures(e.point, { layers: ["checkpoints-circle"] }).length) return;
         const id = e.features?.[0]?.properties?.id;
-        if (id) latest.current.onSelectRoute(String(id));
+        if (!id) return;
+        latest.current.onSelectRoute(String(id));
+        const p = latest.current;
+        const index = p.routes.findIndex((r) => r.id === String(id));
+        if (index < 0) return;
+        routePopupRef.current?.remove();
+        routePopupRef.current = new Popup({ closeButton: true, maxWidth: "260px" })
+          .setLngLat(e.lngLat)
+          .setDOMContent(routeSummaryPopup(p.routes[index], index, p.spacing, p.result, p.offsetMinutes))
+          .addTo(map);
       });
       for (const layer of ["checkpoints-circle", "routes-line"]) {
         map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
@@ -172,6 +144,8 @@ export function MapView(props: MapViewProps) {
     const map = mapRef.current;
     if (!ready || !map) return;
     (map.getSource("routes") as GeoJSONSource).setData(routeFeatures(props.routes));
+    routePopupRef.current?.remove(); // a summary of the previous plan's route
+    routePopupRef.current = null;
   }, [ready, props.routes]);
 
   // Fit the routes, clear of the controls over the map; again when those grow.
@@ -239,7 +213,7 @@ export function MapView(props: MapViewProps) {
     if (!route || !point) return;
     const popup = new Popup({ closeButton: true, maxWidth: "280px" })
       .setLngLat([point.lon, point.lat])
-      .setDOMContent(popupContent(route, routeIndex, props.spacing, props.selectedCheckpoint.index,
+      .setDOMContent(checkpointPopup(route, routeIndex, props.spacing, props.selectedCheckpoint.index,
         props.result, props.offsetMinutes))
       .addTo(map);
     popup.on("close", () => {

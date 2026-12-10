@@ -6,7 +6,7 @@ import { reasonText } from "../reason";
 import { currentResult, letterOf, scored } from "../state/selectors";
 import type { TripState } from "../state/trip";
 
-/** The recommended route for the selected spacing, and why (D22). */
+/** The recommended route for the selected spacing, and why (from the backend's ranking). */
 export function Recommendation({ state }: { state: TripState }) {
   const result = scored(currentResult(state));
   if (!result || result.ranking.recommended === null) return null;

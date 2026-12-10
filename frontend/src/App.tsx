@@ -96,6 +96,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
           heat={state.heat}
           hasRoutes={routes.length > 0}
           waitingForRisk={Boolean(state.routes.data?.weather_plan.heatmap_after_risk) && riskOutstanding && !state.heat.data}
+          riskFailed={state.risk.status === "error"}
           on={state.heatOn}
           hour={state.hour}
           offsetMinutes={offset}
