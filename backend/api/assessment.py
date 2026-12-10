@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from risk.bands import Level
 from risk.forecast import ForecastUnavailable, precipitation_hour, wind_hour
 from risk.geometry import Checkpoint
-from risk.ranking import assess_checkpoints, rank_routes, summarize
+from risk.ranking import assess_checkpoints, rank_routes, ranking_key, summarize
 
 from . import clock, weather
 from .timing import stage
@@ -56,6 +56,27 @@ def _route_checkpoints(route: dict, spacing: int) -> list[Checkpoint]:
                        travel_time_s=c["t"]) for i, c in enumerate(route["checkpoints"][spacing])]
 
 
+REASON_KEYS = ("no_travel", "severe_miles", "high_miles", "average_risk", "travel_time")
+
+
+def reason(routes: list[dict], summaries: list, order: tuple) -> dict:
+    """Which ranking key put the first route ahead of the second, with both values.
+
+    `key` is the first of REASON_KEYS on which the two differ at the ranking's
+    comparison steps; `tie` when they differ on none (the provider's order
+    decides); `only_route` when there is one route."""
+    if len(order) < 2:
+        return {"key": "only_route"}
+    best, second = summaries[order[0]], summaries[order[1]]
+    values = lambda s: (s.has_no_travel, round(s.severe_miles, 3), round(s.high_miles, 3),  # noqa: E731
+                        round(s.average_risk, 4), s.travel_time_s)
+    key_a, key_b = ranking_key(best), ranking_key(second)
+    for name, a, b, va, vb in zip(REASON_KEYS, key_a, key_b, values(best), values(second)):
+        if a != b:
+            return {"key": name, "recommended": va, "runner_up": vb, "runner_up_id": routes[order[1]]["id"]}
+    return {"key": "tie", "runner_up_id": routes[order[1]]["id"]}
+
+
 def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, load_lb: float) -> dict:
     out_routes, summaries = [], []
     for route in routes:
@@ -88,7 +109,8 @@ def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, 
     result = {
         "state": "scored",
         "routes": out_routes,
-        "ranking": {"order": [routes[i]["id"] for i in ranking.order], "recommended": recommended},
+        "ranking": {"order": [routes[i]["id"] for i in ranking.order], "recommended": recommended,
+                    "reason": None if recommended is None else reason(routes, summaries, ranking.order)},
     }
     if recommended is None:
         result["notice"] = {"code": "all_no_travel",

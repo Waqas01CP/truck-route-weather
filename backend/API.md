@@ -185,7 +185,9 @@ abridged to one route and two checkpoints):
            "snow_in": 0.0, "levels": [0, 0, 0], "level": 0}
         ]
       }],
-      "ranking": {"order": ["r0", "r1", "r2"], "recommended": "r0"}
+      "ranking": {"order": ["r0", "r1", "r2"], "recommended": "r0",
+                  "reason": {"key": "travel_time", "recommended": 7173.0, "runner_up": 7458.0,
+                             "runner_up_id": "r1"}}
     },
     "25": {"state": "pending", "missing": 8, "retry_at": "2026-12-09T12:00:40Z",
            "message": "More weather is loading; the weather service allows a limited number of locations per minute."},
@@ -223,6 +225,7 @@ weather behind it.
 | `summary.average_risk` | Mile-weighted mean of the levels (0 to 4) |
 | `ranking.order` | Route ids, best first: no No Travel, fewest Severe miles, fewest High miles, lowest average, shortest time |
 | `ranking.recommended` | The first route, or null when every route has a No Travel checkpoint |
+| `ranking.reason` | Why the first route leads the second: `key` is the first preference on which they differ (`no_travel`, `severe_miles`, `high_miles`, `average_risk`, `travel_time`), with the values `recommended` and `runner_up` and the second route's `runner_up_id`; `tie` when they differ on none (the routing service's order decides); `only_route` for one route; null when nothing is recommended |
 | `outstanding` | Checkpoint locations still without weather |
 | `retry_at`, `weather` | Present while anything is pending: when to ask again, and what to send back |
 | `notices` | `fewer_routes`, `weather_pending` (with `retry_at`), `weather_failed` |
