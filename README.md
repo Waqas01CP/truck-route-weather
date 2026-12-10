@@ -207,22 +207,25 @@ response's `Server-Timing` header.
 ("First scored" can trail "everything" because the measurement noticed the
 text slightly after the response arrived.)
 
-The deployed app, measured on 2026-12-10 at 20:15 UTC from the same laptop
-with the same browser automation. Both parts run on Vercel; the backend's
-functions run in the iad1 region (Washington, D.C.).
+The deployed app, measured on 2026-12-10 at 22:20 and 22:25 UTC from the same
+laptop with the same browser automation, each run in a fresh browser with
+nothing cached. Both parts run on Vercel; the backend's functions run in the
+iad1 region (Washington, D.C.).
 
 | Measure | Result |
 |---|---|
-| Base map on first load | first drawn 2.4 to 3.9 s, complete 3.8 to 5.6 s, two runs (the slower one was the first visit after a new deployment) |
-| Routes visible, first scored spacing, everything (short trip) | 0.9 s, 2.4 s, 2.2 s |
-| Same, medium trip | 4.8 s, 6.1 s, 6.1 s |
-| Same, long trip | 8.2 s, 10.7 s, 10.1 s |
-| Heatmap slider, 48 hour changes | 4.7 to 4.9 ms mean per change (max 14 ms), two runs; no network requests |
-| Spacing switch | map redraw 4.7 to 11.7 ms over two runs; no network requests |
+| Base map on first load | first drawn 2.4 to 4.0 s, complete 3.8 to 5.9 s, over four runs on 2026-12-10 |
+| Routes visible, first scored spacing, everything (short trip) | 1.4 s, 2.4 s, 2.4 s |
+| Same, medium trip | 5.5 s, 7.0 s, 6.6 s |
+| Same, long trip | 8.5 s, 10.4 s, 10.1 s |
+| Heatmap slider, 48 hour changes | 4.7 to 5.7 ms mean per change (max 14 ms), four runs; no network requests |
+| Spacing switch | map redraw 4.7 to 21.9 ms over four runs; no network requests |
 | First request after a fresh deployment (cold start) | 0.91 s, against 0.49 to 0.77 s for the next two |
 
-On the deployed app the weather stage of each call took 0.08 to 0.32 s; the
-routing service took most of the time to routes (0.3 s to 6.1 s).
+The trip times are from the 22:20 run, whose weather was fetched fresh: the
+weather stage of each call took 0.09 to 0.35 s, and the routing service took
+most of the time to routes (0.4 s to 6.2 s). In the 22:25 run the server
+answered most weather from its 10-minute cache.
 
 An earlier run the same day (about 19:00 UTC) took 61.9 s to score the long
 trip: the weather stage took 6.0 s, 11.6 s and 51.3 s on the three trips'
