@@ -186,8 +186,8 @@ abridged to one route and two checkpoints):
         ]
       }],
       "ranking": {"order": ["r0", "r1", "r2"], "recommended": "r0",
-                  "reason": {"key": "travel_time", "recommended": 7173.0, "runner_up": 7458.0,
-                             "runner_up_id": "r1"}}
+                  "reasons": [{"key": "travel_time", "recommended": 7173.0, "other": 7458.0, "other_id": "r1"},
+                              {"key": "travel_time", "recommended": 7173.0, "other": 11327.0, "other_id": "r2"}]}
     },
     "25": {"state": "pending", "missing": 8, "retry_at": "2026-12-09T12:00:40Z",
            "message": "More weather is loading; the weather service allows a limited number of locations per minute."},
@@ -225,7 +225,7 @@ weather behind it.
 | `summary.average_risk` | Mile-weighted mean of the levels (0 to 4) |
 | `ranking.order` | Route ids, best first: no No Travel, fewest Severe miles, fewest High miles, lowest average, shortest time |
 | `ranking.recommended` | The first route, or null when every route has a No Travel checkpoint |
-| `ranking.reason` | Why the first route leads the second: `key` is the first preference on which they differ (`no_travel`, `severe_miles`, `high_miles`, `average_risk`, `travel_time`), with the values `recommended` and `runner_up` and the second route's `runner_up_id`; `tie` when they differ on none (the routing service's order decides); `only_route` for one route; null when nothing is recommended |
+| `ranking.reasons` | Why the recommended route leads each other route, in ranking order: `key` is the first preference on which they differ (`no_travel`, `severe_miles`, `high_miles`, `average_risk`, `travel_time`), with the values `recommended` and `other` and the other route's `other_id`; `tie` when they differ on none (the routing service's order decides); one entry `only_route` for one route; null when nothing is recommended |
 | `outstanding` | Checkpoint locations still without weather |
 | `retry_at`, `weather` | `retry_at` while anything is pending: when to ask again. `weather` while anything is pending or failed: what to send back, so a retry pays only for what is missing |
 | `notices` | `fewer_routes`, `weather_pending` (with `retry_at`), `weather_failed` |

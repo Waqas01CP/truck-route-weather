@@ -59,22 +59,31 @@ def _route_checkpoints(route: dict, spacing: int) -> list[Checkpoint]:
 REASON_KEYS = ("no_travel", "severe_miles", "high_miles", "average_risk", "travel_time")
 
 
-def reason(routes: list[dict], summaries: list, order: tuple) -> dict:
-    """Which ranking key put the first route ahead of the second, with both values.
+def _values(s) -> tuple:
+    return (s.has_no_travel, round(s.severe_miles, 3), round(s.high_miles, 3), round(s.average_risk, 4),
+            s.travel_time_s)
 
-    `key` is the first of REASON_KEYS on which the two differ at the ranking's
-    comparison steps; `tie` when they differ on none (the provider's order
-    decides); `only_route` when there is one route."""
+
+def reasons(routes: list[dict], summaries: list, order: tuple) -> list[dict]:
+    """Why the first route leads each other route, in ranking order.
+
+    For every other route: `key` is the first of REASON_KEYS on which the two
+    differ at the ranking's comparison steps, with both values; `tie` when they
+    differ on none (the provider's order decides). One route: `only_route`."""
     if len(order) < 2:
-        return {"key": "only_route"}
-    best, second = summaries[order[0]], summaries[order[1]]
-    values = lambda s: (s.has_no_travel, round(s.severe_miles, 3), round(s.high_miles, 3),  # noqa: E731
-                        round(s.average_risk, 4), s.travel_time_s)
-    key_a, key_b = ranking_key(best), ranking_key(second)
-    for name, a, b, va, vb in zip(REASON_KEYS, key_a, key_b, values(best), values(second)):
-        if a != b:
-            return {"key": name, "recommended": va, "runner_up": vb, "runner_up_id": routes[order[1]]["id"]}
-    return {"key": "tie", "runner_up_id": routes[order[1]]["id"]}
+        return [{"key": "only_route"}]
+    best = summaries[order[0]]
+    out = []
+    for other_index in order[1:]:
+        other = summaries[other_index]
+        entry = {"key": "tie", "other_id": routes[other_index]["id"]}
+        for name, a, b, va, vb in zip(REASON_KEYS, ranking_key(best), ranking_key(other),
+                                      _values(best), _values(other)):
+            if a != b:
+                entry = {"key": name, "recommended": va, "other": vb, "other_id": routes[other_index]["id"]}
+                break
+        out.append(entry)
+    return out
 
 
 def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, load_lb: float,
@@ -116,7 +125,7 @@ def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, 
         "state": "scored",
         "routes": out_routes,
         "ranking": {"order": [routes[i]["id"] for i in ranking.order], "recommended": recommended,
-                    "reason": None if recommended is None else reason(routes, summaries, ranking.order)},
+                    "reasons": None if recommended is None else reasons(routes, summaries, ranking.order)},
     }
     if recommended is None:
         result["notice"] = {"code": "all_no_travel",

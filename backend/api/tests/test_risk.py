@@ -89,35 +89,38 @@ class Scored(RiskCase):
         cp = self.risk(fake, self.request()).json()["spacings"]["10"]["routes"][0]["checkpoints"][1]
         self.assertEqual((cp["rain_in"], cp["level"]), (0.1, 1))
 
-    def test_reason_names_the_deciding_key_with_both_values(self):
-        # Rain 0.3 in/hr (High) north of 41.45 N: the routes differ only in High miles.
+    def test_reasons_name_the_deciding_key_against_every_other_route(self):
+        # Rain 0.3 in/hr (High) north of 41.45 N: the routes differ in High miles.
         wet = FakeOpenMeteo(weather=lambda lat, lon, h: (5.0, 0.3 if lat > 41.45 else 0.0, 0.0, 0.0))
         result = self.risk(wet, self.request()).json()["spacings"]["10"]
-        order, why = result["ranking"]["order"], result["ranking"]["reason"]
+        order, why = result["ranking"]["order"], result["ranking"]["reasons"]
         by_id = {r["id"]: r["summary"] for r in result["routes"]}
-        best, second = by_id[order[0]], by_id[order[1]]
-        self.assertEqual(why["runner_up_id"], order[1])
-        expected = next(k for k, a, b in (
-            ("no_travel", best["no_travel"], second["no_travel"]),
-            ("severe_miles", best["miles_by_level"][3], second["miles_by_level"][3]),
-            ("high_miles", best["miles_by_level"][2], second["miles_by_level"][2]),
-            ("average_risk", best["average_risk"], second["average_risk"]),
-            ("travel_time", best["travel_time_s"], second["travel_time_s"])) if a != b)
-        self.assertEqual(why["key"], expected)
-        self.assertNotEqual(why["recommended"], why["runner_up"])
+        best = by_id[order[0]]
+        self.assertEqual([w["other_id"] for w in why], order[1:])  # one entry per other route
+        for entry in why:
+            other = by_id[entry["other_id"]]
+            expected = next(k for k, a, b in (
+                ("no_travel", best["no_travel"], other["no_travel"]),
+                ("severe_miles", best["miles_by_level"][3], other["miles_by_level"][3]),
+                ("high_miles", best["miles_by_level"][2], other["miles_by_level"][2]),
+                ("average_risk", best["average_risk"], other["average_risk"]),
+                ("travel_time", best["travel_time_s"], other["travel_time_s"])) if a != b)
+            with self.subTest(other=entry["other_id"]):
+                self.assertEqual(entry["key"], expected)
+                self.assertNotEqual(entry["recommended"], entry["other"])
 
-    def test_reason_when_risk_ties_is_travel_time(self):
+    def test_reasons_when_risk_ties_are_travel_time(self):
         result = self.risk(FakeOpenMeteo(), self.request()).json()["spacings"]["10"]
-        why = result["ranking"]["reason"]
-        self.assertEqual(why["key"], "travel_time")
-        self.assertLess(why["recommended"], why["runner_up"])
+        for entry in result["ranking"]["reasons"]:
+            self.assertEqual(entry["key"], "travel_time")
+            self.assertLess(entry["recommended"], entry["other"])
 
     def test_every_route_no_travel_recommends_none_with_a_notice(self):
         storm = FakeOpenMeteo(weather=lambda lat, lon, h: (60.0, 0.0, 0.0, 0.0))
         result = self.risk(storm, self.request()).json()["spacings"]["10"]
         self.assertEqual(result["state"], "scored")
         self.assertIsNone(result["ranking"]["recommended"])
-        self.assertIsNone(result["ranking"]["reason"])
+        self.assertIsNone(result["ranking"]["reasons"])
         self.assertEqual(result["notice"]["code"], "all_no_travel")
         self.assertTrue(all(r["summary"]["no_travel"] for r in result["routes"]))
 
@@ -201,7 +204,7 @@ class FewerRoutes(RiskCase):
     def test_two_routes_are_ranked_with_a_notice(self):
         body = self.risk(FakeOpenMeteo(), self.request()).json()
         self.assertEqual(len(body["spacings"]["10"]["ranking"]["order"]), 2)
-        self.assertIn(body["spacings"]["10"]["ranking"]["reason"]["key"], ("travel_time", "tie"))
+        self.assertIn(body["spacings"]["10"]["ranking"]["reasons"][0]["key"], ("travel_time", "tie"))
         self.assertIn("fewer_routes", [n["code"] for n in body["notices"]])
 
 
