@@ -7,7 +7,8 @@ the time the truck will be there, scores every checkpoint for wind, rain and
 snow with the load rule, and recommends a route. A heatmap shows the risk
 along the corridor for the next 48 hours.
 
-Live app: (added after deployment)
+Live app: https://truck-route-weather-mu.vercel.app (backend API at
+https://truck-route-weather-api.vercel.app).
 
 ## Using it
 
@@ -159,11 +160,35 @@ response's `Server-Timing` header.
 ("First scored" can trail "everything" because the measurement noticed the
 text slightly after the response arrived.)
 
+The deployed app, measured on 2026-12-11 from the same laptop with the same
+browser automation. Both parts run on Vercel; the backend's functions run in
+the iad1 region (Washington, D.C.).
+
+| Measure | Result |
+|---|---|
+| Base map on first load | first drawn 2.4 s, complete 3.8 s after opening the page |
+| Routes visible, first scored spacing, everything (short trip) | 1.4 s, 8.0 s, 9.5 s |
+| Same, medium trip | 4.5 s, 17.2 s, 16.8 s |
+| Same, long trip | 9.7 s, 61.9 s, 61.8 s |
+| Heatmap slider, 48 hour changes | 4.7 ms mean per change (max 10 ms); no network requests |
+| Spacing switch | map redraw 4.7 to 7.2 ms; no network requests |
+| First request after a fresh deployment (cold start) | 0.91 s, against 0.49 to 0.77 s for the next two |
+
+Nearly all of the extra time on the deployed app is in the weather stage
+(fetching and reading the forecasts): in `Server-Timing` it took 6.0 s, 11.6 s
+and 51.3 s for the three trips' risk calls. Which part of that stage is slower
+has not been measured.
+
 ## Known limitations
 
 - **First trip of a page.** While the map zooms to the first trip, frames can
   stall for up to about 200 ms (measured 166 to 201 ms) as map content is drawn
   for the first time; later trips stay under 50 ms per frame.
+- **Weather on the deployed app is slower.** Long trips take about a minute to
+  score on the deployed app, against about 14 seconds with a local backend,
+  because fetching the forecasts takes longer there (see Measured
+  performance). The request stays well inside the hosting time limit
+  of 300 seconds.
 - **Fewer than three routes.** Some trips have only one or two distinct truck
   routes; the app shows those with a notice.
 - **Forecast horizon.** Weather reaches 16 days ahead; a departure or arrival
@@ -209,6 +234,15 @@ VITE_API_URL=http://localhost:8000 npm run dev
 ```
 
 `VITE_API_URL` is the backend's address, without a trailing slash.
+
+## Deployment
+
+The frontend and the backend are two Vercel projects deployed from
+`frontend/` and `backend/`; each folder's `vercel.json` names its framework,
+and `backend/.python-version` selects Python 3.12. The backend needs
+`TOMTOM_API_KEY`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` (its own host
+name) and `CORS_ALLOWED_ORIGINS` (the frontend's address); the frontend needs
+`VITE_API_URL` (the backend's address) at build time.
 
 ## Tests
 
