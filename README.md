@@ -160,35 +160,44 @@ response's `Server-Timing` header.
 ("First scored" can trail "everything" because the measurement noticed the
 text slightly after the response arrived.)
 
-The deployed app, measured on 2026-12-10 from the same laptop with the same
-browser automation. Both parts run on Vercel; the backend's functions run in
-the iad1 region (Washington, D.C.).
+The deployed app, measured on 2026-12-10 at 20:15 UTC from the same laptop
+with the same browser automation. Both parts run on Vercel; the backend's
+functions run in the iad1 region (Washington, D.C.).
 
 | Measure | Result |
 |---|---|
-| Base map on first load | first drawn 2.4 s, complete 3.8 s after opening the page |
-| Routes visible, first scored spacing, everything (short trip) | 1.4 s, 8.0 s, 9.5 s |
-| Same, medium trip | 4.5 s, 17.2 s, 16.8 s |
-| Same, long trip | 9.7 s, 61.9 s, 61.8 s |
-| Heatmap slider, 48 hour changes | 4.7 ms mean per change (max 10 ms); no network requests |
-| Spacing switch | map redraw 4.7 to 7.2 ms; no network requests |
+| Base map on first load | first drawn 2.4 to 3.9 s, complete 3.8 to 5.6 s, two runs (the slower one was the first visit after a new deployment) |
+| Routes visible, first scored spacing, everything (short trip) | 0.9 s, 2.4 s, 2.2 s |
+| Same, medium trip | 4.8 s, 6.1 s, 6.1 s |
+| Same, long trip | 8.2 s, 10.7 s, 10.1 s |
+| Heatmap slider, 48 hour changes | 4.7 to 4.9 ms mean per change (max 14 ms), two runs; no network requests |
+| Spacing switch | map redraw 4.7 to 11.7 ms over two runs; no network requests |
 | First request after a fresh deployment (cold start) | 0.91 s, against 0.49 to 0.77 s for the next two |
 
-Nearly all of the extra time on the deployed app is in the weather stage
-(fetching and reading the forecasts): in `Server-Timing` it took 6.0 s, 11.6 s
-and 51.3 s for the three trips' risk calls. Which part of that stage is slower
-has not been measured.
+On the deployed app the weather stage of each call took 0.08 to 0.32 s; the
+routing service took most of the time to routes (0.3 s to 6.1 s).
+
+An earlier run the same day (about 19:00 UTC) took 61.9 s to score the long
+trip: the weather stage took 6.0 s, 11.6 s and 51.3 s on the three trips'
+risk calls. Two later runs of the long trip, alone and with every weather
+request timed, found each request to the weather service answered in 64 to
+139 ms to its first byte, with a full allowance and no request waiting for it;
+the trip scored in 14.2 and 14.5 s. The app's own batching and allowance
+handling did not cause the slow run: no call was pending (a spent allowance
+shows as pending weather, not as a slow answer), and the first and smallest
+trip of that run (66 locations) was already slow. The extra time was spent
+inside the requests to the weather service.
 
 ## Known limitations
 
 - **First trip of a page.** While the map zooms to the first trip, frames can
   stall for up to about 200 ms (measured 166 to 201 ms) as map content is drawn
   for the first time; later trips stay under 50 ms per frame.
-- **Weather on the deployed app is slower.** Long trips take about a minute to
-  score on the deployed app, against about 14 seconds with a local backend,
-  because fetching the forecasts takes longer there (see Measured
-  performance). The request stays well inside the hosting time limit
-  of 300 seconds.
+- **Weather service response time varies.** In one run the weather service
+  answered slowly and the long trip took about a minute to score instead of
+  about 10 to 15 seconds (see Measured performance). The app waits for slow
+  answers (up to 30 seconds per request, with one retry) and shows that the
+  weather is loading meanwhile; the hosting time limit is 300 seconds.
 - **Fewer than three routes.** Some trips have only one or two distinct truck
   routes; the app shows those with a notice.
 - **Forecast horizon.** Weather reaches 16 days ahead; a departure or arrival
