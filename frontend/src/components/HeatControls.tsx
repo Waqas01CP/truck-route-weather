@@ -37,7 +37,7 @@ function Legend() {
     ["Loading", "transparent", "1px dashed #666666"],
   ];
   return (
-    <Box component="ul" aria-label="Heatmap legend" sx={{ display: "flex", flexWrap: "wrap", gap: 1, m: 0, p: 0, listStyle: "none" }}>
+    <Box component="ul" aria-label="Heatmap legend" sx={{ display: "flex", flexWrap: "wrap", columnGap: 1, rowGap: 0.25, m: 0, p: 0, listStyle: "none" }}>
       {items.map(([label, color, border]) => (
         <Box component="li" key={label} sx={{ display: "flex", alignItems: "center", gap: 0.5, fontSize: 12 }}>
           <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: "2px", bgcolor: color, border: border ?? "none" }} />
@@ -78,17 +78,17 @@ export function HeatControls(p: Props) {
   }
 
   return (
-    <Paper elevation={3} sx={{ p: 1.5, width: 330, maxWidth: "calc(100vw - 24px)" }} aria-label="Weather heatmap">
+    <Paper elevation={3} sx={{ px: 1.5, py: 1, width: 300, maxWidth: "calc(100vw - 24px)" }} aria-label="Heatmap controls">
       <FormControlLabel
         control={<Switch checked={p.on} onChange={(e) => p.onToggle(e.target.checked)} disabled={!p.hasRoutes} />}
-        label="Weather heatmap along the routes"
+        label="Weather heatmap"
       />
       {p.on && (
         <Stack spacing={1}>
           {data && hours.length > 0 && (
             <>
               <Typography variant="body2" aria-live="polite">
-                <strong>{localTimeWithZone(hours[p.hour], p.offsetMinutes)}</strong>, {p.hour} h from now (origin time)
+                <strong>{localTimeWithZone(hours[p.hour], p.offsetMinutes)}</strong>, +{p.hour} h, origin time
               </Typography>
               <Box sx={{ px: 1, pb: 2 }}>
               <Slider

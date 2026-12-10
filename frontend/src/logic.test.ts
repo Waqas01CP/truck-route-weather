@@ -7,22 +7,43 @@ import { fx } from "./test/fixtures";
 
 const letter = (id: string) => ({ r0: "A", r1: "B", r2: "C" })[id] ?? "?";
 
-describe("reason in plain words", () => {
+describe("reason in plain words, against every other route", () => {
   it.each([
-    [{ key: "severe_miles", recommended: 12.4, runner_up: 30.1, runner_up_id: "r1" },
-     "Fewest Severe miles: 12.4 mi against 30.1 mi on Route B."],
-    [{ key: "high_miles", recommended: 5, runner_up: 7.25, runner_up_id: "r2" },
-     "Severe miles equal Route C's; fewest High miles: 5.0 mi against 7.3 mi."],
-    [{ key: "average_risk", recommended: 0.5, runner_up: 0.75, runner_up_id: "r1" },
-     "Severe and High miles equal Route B's; lower average risk: 0.50 against 0.75 (0 Low to 4 No Travel)."],
-    [{ key: "travel_time", recommended: 7173, runner_up: 7458, runner_up_id: "r1" },
-     "Risk equals Route B's; shorter travel time: 2 h 00 min against 2 h 04 min."],
-    [{ key: "no_travel", recommended: false, runner_up: true, runner_up_id: "r2" },
+    [{ key: "severe_miles", recommended: 12.4, other: 30.1, other_id: "r1" },
+     "Fewer Severe miles than Route B: 12.4 mi against 30.1 mi."],
+    [{ key: "high_miles", recommended: 5, other: 7.25, other_id: "r2" },
+     "Same Severe miles as Route C, fewer High miles: 5.0 mi against 7.3 mi."],
+    [{ key: "average_risk", recommended: 0.5, other: 0.75, other_id: "r1" },
+     "Same Severe and High miles as Route B, lower average risk: 0.50 against 0.75 (0 Low to 4 No Travel)."],
+    [{ key: "travel_time", recommended: 7173, other: 7458, other_id: "r1" },
+     "Same risk as Route B, shorter travel time: 2 h 00 min against 2 h 04 min."],
+    [{ key: "no_travel", recommended: false, other: true, other_id: "r2" },
      "Route C has a No Travel checkpoint; this route has none."],
-    [{ key: "tie", runner_up_id: "r1" }, "Ties with Route B on every measure; listed first by the routing service."],
+    [{ key: "tie", other_id: "r1" }, "Ties with Route B on every measure; listed first by the routing service."],
     [{ key: "only_route" }, "It is the only truck route found for this trip."],
   ] as const)("%o", (reason, text) => {
-    expect(reasonText(reason as never, letter)).toBe(text);
+    expect(reasonText([reason] as never, letter)).toBe(text);
+  });
+
+  it("covers every other route, in ranking order", () => {
+    const text = reasonText([
+      { key: "average_risk", recommended: 0, other: 0.02, other_id: "r0" },
+      { key: "severe_miles", recommended: 0, other: 12.5, other_id: "r2" },
+    ], letter);
+    expect(text).toBe("Same Severe and High miles as Route A, lower average risk: 0.00 against 0.02 (0 Low to 4 No Travel). "
+      + "Fewer Severe miles than Route C: 0.0 mi against 12.5 mi.");
+  });
+
+  it("routes decided by the same preference share one sentence, each with its number", () => {
+    const text = reasonText([
+      { key: "average_risk", recommended: 0, other: 0.03, other_id: "r2" },
+      { key: "average_risk", recommended: 0, other: 0.05, other_id: "r0" },
+    ], letter);
+    expect(text).toBe("Same Severe and High miles as Route C and Route A, lower average risk: "
+      + "0.00 against 0.03 on Route C and 0.05 on Route A (0 Low to 4 No Travel).");
+    expect(reasonText([{ key: "no_travel", recommended: false, other: true, other_id: "r1" },
+      { key: "no_travel", recommended: false, other: true, other_id: "r2" }], letter))
+      .toBe("Route B and Route C have a No Travel checkpoint; this route has none.");
   });
 });
 

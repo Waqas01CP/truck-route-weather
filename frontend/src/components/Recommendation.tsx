@@ -18,7 +18,7 @@ export function Recommendation({ state }: { state: TripState }) {
           Recommended for {state.spacing}-mile checkpoints
         </Typography>
         <Typography variant="h2" component="p">Route {letter(result.ranking.recommended)}</Typography>
-        <Typography variant="body2" sx={{ mt: 0.5 }}>{reasonText(result.ranking.reason, letter)}</Typography>
+        <Typography variant="body2" sx={{ mt: 0.5 }}>{reasonText(result.ranking.reasons, letter)}</Typography>
       </CardContent>
     </Card>
   );

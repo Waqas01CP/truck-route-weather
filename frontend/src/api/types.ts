@@ -89,14 +89,14 @@ export type ReasonKey =
 export interface Reason {
   key: ReasonKey;
   recommended?: number | boolean;
-  runner_up?: number | boolean;
-  runner_up_id?: string;
+  other?: number | boolean;
+  other_id?: string;
 }
 
 export interface ScoredSpacing {
   state: "scored";
   routes: RouteRisk[];
-  ranking: { order: string[]; recommended: string | null; reason: Reason | null };
+  ranking: { order: string[]; recommended: string | null; reasons: Reason[] | null };
   notice?: Notice;
 }
 

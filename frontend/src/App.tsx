@@ -1,7 +1,7 @@
 // Layout: a left panel with the inputs, spacing switch, status, recommendation
 // and route cards; the map fills the rest with the heatmap controls on top.
 // On a narrow window the map sits above the panel.
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
 import Stack from "@mui/material/Stack";
@@ -28,6 +28,17 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const routes = state.routes.data?.routes ?? [];
   const offset = offsetMinutes(state);
   const riskOutstanding = state.risk.data ? state.risk.data.outstanding > 0 : true;
+
+  // The heatmap panel sits over the top of the map; its height keeps the routes clear of it.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelHeight, setPanelHeight] = useState(0);
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return; // without it, only the fixed margin applies
+    const observer = new ResizeObserver(() => setPanelHeight(Math.round(el.getBoundingClientRect().height)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [narrow]);
 
   // Time from an answer arriving to the frame that shows it (readable in DevTools).
   useEffect(() => {
@@ -75,11 +86,12 @@ export function App({ api = defaultApi }: { api?: Api }) {
           heat={state.heat.data}
           heatOn={state.heatOn}
           hour={state.hour}
+          padTop={panelHeight + 12}
           onSelectRoute={(id) => dispatch({ type: "selectRoute", id })}
           onSelectCheckpoint={(checkpoint) => dispatch({ type: "selectCheckpoint", checkpoint })}
         />
       </Suspense>
-      <Box sx={{ position: "absolute", top: 12, right: 12 }}>
+      <Box ref={panelRef} sx={{ position: "absolute", top: 12, right: 12 }}>
         <HeatControls
           heat={state.heat}
           hasRoutes={routes.length > 0}

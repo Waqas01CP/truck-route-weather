@@ -161,7 +161,7 @@ describe("heatmap controls", () => {
     const data = fx.heatComplete();
     render(<HeatControls {...base} heat={heat(data)} />);
     expect(screen.getByRole("slider", { name: "Forecast hour" })).toBeInTheDocument();
-    expect(screen.getByText(/0 h from now \(origin time\)/)).toBeInTheDocument();
+    expect(screen.getByText(/\+0 h, origin time/)).toBeInTheDocument();
     const legend = screen.getByRole("list", { name: "Heatmap legend" });
     for (const level of LEVELS) expect(within(legend).getByText(level)).toBeInTheDocument();
     expect(within(legend).getByText("Loading")).toBeInTheDocument();

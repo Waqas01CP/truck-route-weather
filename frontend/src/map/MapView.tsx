@@ -32,6 +32,8 @@ export interface MapViewProps {
   heat: HeatmapResponse | undefined;
   heatOn: boolean;
   hour: number;
+  /** Space at the top kept clear for the controls drawn over the map. */
+  padTop: number;
   onSelectRoute: (id: string | null) => void;
   onSelectCheckpoint: (checkpoint: { routeId: string; index: number } | null) => void;
 }
@@ -133,7 +135,10 @@ export function MapView(props: MapViewProps) {
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: false }), "bottom-right");
     map.addControl(new ScaleControl({ unit: "imperial" }), "bottom-left");
+    map.once("render", () => performance.mark("map-first-render"));
+    map.once("idle", () => performance.mark("map-idle"));
     map.on("load", () => {
+      performance.mark("map-load");
       addLayers(map);
       map.on("click", "checkpoints-circle", (e: MapLayerMouseEvent) => {
         const p = e.features?.[0]?.properties;
@@ -162,16 +167,22 @@ export function MapView(props: MapViewProps) {
     };
   }, []);
 
-  // Routes: upload once per answer and fit the view.
+  // Routes: upload once per answer.
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
     (map.getSource("routes") as GeoJSONSource).setData(routeFeatures(props.routes));
+  }, [ready, props.routes]);
+
+  // Fit the routes, clear of the controls over the map; again when those grow.
+  useEffect(() => {
+    const map = mapRef.current;
     const bounds = boundsOf(props.routes);
+    if (!ready || !map || !bounds) return;
     // Animated: on a page's first trip, newly shown map content costs frame gaps
     // of 70 to 150 ms either way, and a jump gathered them into 265 ms tasks (measured).
-    if (bounds) map.fitBounds(bounds, { padding: 60, duration: 600 });
-  }, [ready, props.routes]);
+    map.fitBounds(bounds, { padding: { top: props.padTop + 24, bottom: 48, left: 48, right: 48 }, duration: 600 });
+  }, [ready, props.routes, props.padTop]);
 
   // Checkpoints of the selected spacing, coloured by level when scored.
   useEffect(() => {
