@@ -152,8 +152,8 @@ response's `Server-Timing` header.
 | Same, medium trip (Chicago to Kansas City, 533 mi) | 5.2 s, 6.6 s, 6.8 s | as above |
 | Same, long trip (Los Angeles to Denver, 1,017 mi) | 10.3 s, 14.2 s, 14.1 s | as above |
 | Share of server time in this app's own code | 0.3% to 8.7% per call; the rest is the routing and weather services | `Server-Timing` stages |
-| Heatmap slider, 48 hour changes | 4.5 to 5.2 ms mean per change (max 9 ms), two runs; no network requests while sliding | Browser performance marks; request log |
-| Spacing switch | map redraw 4 to 10 ms over two runs of six switches; no network requests | as above |
+| Heatmap slider, 48 hour changes | 4.5 to 7.2 ms mean per change (max 14 ms), three runs; no network requests while sliding | Browser performance marks; request log |
+| Spacing switch | map redraw 4 to 19 ms over three runs of six switches; no network requests | as above |
 | Base map on first load | first drawn about 1.0 s, complete about 2.6 s after opening the page | MapLibre render and idle events |
 | JavaScript and CSS, gzip | 180 KB app, 297 KB map (loaded separately), 151 KB map worker, 10 KB CSS | Production build output |
 
