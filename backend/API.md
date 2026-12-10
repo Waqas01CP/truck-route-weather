@@ -227,7 +227,7 @@ weather behind it.
 | `ranking.recommended` | The first route, or null when every route has a No Travel checkpoint |
 | `ranking.reason` | Why the first route leads the second: `key` is the first preference on which they differ (`no_travel`, `severe_miles`, `high_miles`, `average_risk`, `travel_time`), with the values `recommended` and `runner_up` and the second route's `runner_up_id`; `tie` when they differ on none (the routing service's order decides); `only_route` for one route; null when nothing is recommended |
 | `outstanding` | Checkpoint locations still without weather |
-| `retry_at`, `weather` | Present while anything is pending: when to ask again, and what to send back |
+| `retry_at`, `weather` | `retry_at` while anything is pending: when to ask again. `weather` while anything is pending or failed: what to send back, so a retry pays only for what is missing |
 | `notices` | `fewer_routes`, `weather_pending` (with `retry_at`), `weather_failed` |
 
 ## POST /api/heatmap

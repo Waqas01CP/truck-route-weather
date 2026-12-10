@@ -77,11 +77,17 @@ def reason(routes: list[dict], summaries: list, order: tuple) -> dict:
     return {"key": "tie", "runner_up_id": routes[order[1]]["id"]}
 
 
-def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, load_lb: float) -> dict:
+def _score(routes: list[dict], spacing: int, series: dict, departure: datetime, load_lb: float,
+           forecasts_by_location: dict) -> dict:
     out_routes, summaries = [], []
     for route in routes:
         checkpoints = _route_checkpoints(route, spacing)
-        forecasts = [series[(c.lat, c.lon)].forecast() for c in checkpoints]
+        forecasts = []
+        for c in checkpoints:
+            loc = (c.lat, c.lon)
+            if loc not in forecasts_by_location:  # one forecast per location, shared by spacings
+                forecasts_by_location[loc] = series[loc].forecast()
+            forecasts.append(forecasts_by_location[loc])
         assessed = assess_checkpoints(checkpoints, forecasts, departure, load_lb)
         summary = summarize(assessed)
         summaries.append(summary)
@@ -155,6 +161,7 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
     pending, failed = set(fetched.pending), set(fetched.failed)
 
     spacings, notices = {}, []
+    forecasts_by_location: dict = {}
     with stage(request, "score"):
         for spacing in SPACINGS:
             locs = {(c["lat"], c["lon"]) for r in routes for c in r["checkpoints"][spacing]}
@@ -188,7 +195,8 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
                 }
             else:
                 try:
-                    spacings[str(spacing)] = _score(routes, spacing, series, departure, load_lb)
+                    spacings[str(spacing)] = _score(routes, spacing, series, departure, load_lb,
+                                                    forecasts_by_location)
                 except ForecastUnavailable as exc:
                     spacings[str(spacing)] = {
                         "state": "weather_missing",
@@ -217,6 +225,8 @@ def assess(request, routes: list[dict], departure: datetime, load_lb: float, sel
     body["outstanding"] = len(pending | failed)  # checkpoint locations still without weather
     if pending:
         body["retry_at"] = _iso(fetched.retry_at)
+    if pending or failed:
+        # What was fetched comes back, so a retry pays only for what is missing.
         body["weather"] = [_held_json(n, series[n.location]) for n in needs if n.location in series]
     return body
 

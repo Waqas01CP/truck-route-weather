@@ -167,6 +167,7 @@ class Failures(RiskCase):
             self.assertEqual(result["state"], "failed")
             self.assertIn("try again", result["message"])
         self.assertIn("weather_failed", [n["code"] for n in body["notices"]])
+        self.assertIn("weather", body)  # held weather comes back for the driver's retry
         self.assert_no_level_without_weather(body)
 
     def test_missing_values_are_never_scored(self):
