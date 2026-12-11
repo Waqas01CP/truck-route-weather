@@ -10,7 +10,7 @@ along the corridor for 48 hours from the departure.
 Live app: https://truck-route-weather-mu.vercel.app (backend API at
 https://truck-route-weather-api.vercel.app).
 
-Walkthrough: a short recorded walkthrough of the app will be linked here.
+Walkthrough (video): https://www.loom.com/share/2abd6d78b612403083ffb2e8076c15cd
 
 ## Using it
 
