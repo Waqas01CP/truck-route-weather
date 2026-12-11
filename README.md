@@ -195,7 +195,7 @@ response's `Server-Timing` header.
 
 | Measure | Result | How |
 |---|---|---|
-| Routes visible, first scored spacing, everything (short trip, Des Moines to Omaha, 135 mi) | 1.7 s, 3.8 s, 3.5 s | Browser automation, local backend, live services |
+| Routes visible, first scored spacing, everything (all three spacings scored and the heatmap complete); short trip, Des Moines to Omaha, 135 mi | 1.7 s, 3.8 s, 3.5 s | Browser automation, local backend, live services |
 | Same, medium trip (Chicago to Kansas City, 533 mi) | 5.2 s, 6.6 s, 6.8 s | as above |
 | Same, long trip (Los Angeles to Denver, 1,017 mi) | 10.3 s, 14.2 s, 14.1 s | as above |
 | Share of server time in this app's own code | 0.3% to 8.7% per call; the rest is the routing and weather services | `Server-Timing` stages |
@@ -204,6 +204,8 @@ response's `Server-Timing` header.
 | Base map on first load | first drawn about 1.0 s, complete about 2.6 s after opening the page | MapLibre render and idle events |
 | JavaScript and CSS, gzip | 180 KB app, 297 KB map (loaded separately), 151 KB map worker, 10 KB CSS | Production build output |
 
+"Everything" means all three spacings scored and the heatmap complete; in
+each of these runs the heatmap completed within the same allowance minute.
 ("First scored" can trail "everything" because the measurement noticed the
 text slightly after the response arrived.)
 
@@ -215,7 +217,7 @@ iad1 region (Washington, D.C.).
 | Measure | Result |
 |---|---|
 | Base map on first load | first drawn 2.4 to 4.0 s, complete 3.8 to 5.9 s, over four runs on 2026-12-10 |
-| Routes visible, first scored spacing, everything (short trip) | 1.4 s, 2.4 s, 2.4 s |
+| Routes visible, first scored spacing, everything (all three spacings scored and the heatmap complete); short trip | 1.4 s, 2.4 s, 2.4 s |
 | Same, medium trip | 5.5 s, 7.0 s, 6.6 s |
 | Same, long trip | 8.5 s, 10.4 s, 10.1 s |
 | Heatmap slider, 48 hour changes | 4.7 to 5.7 ms mean per change (max 14 ms), four runs; no network requests |
@@ -225,7 +227,19 @@ iad1 region (Washington, D.C.).
 The trip times are from the 22:20 run, whose weather was fetched fresh: the
 weather stage of each call took 0.09 to 0.35 s, and the routing service took
 most of the time to routes (0.4 s to 6.2 s). In the 22:25 run the server
-answered most weather from its 10-minute cache.
+answered most weather from its 10-minute cache. In both runs the heatmap
+completed within the same allowance minute as the checkpoints.
+
+That is not always so on a long trip. In a separate check on 2026-12-10 at
+about 22:48 UTC (the deployed app at this commit's code, in a browser, times
+read from the page's performance resource timings, with a fresh allowance),
+Los Angeles to Denver showed its routes after 9.4 s and all three spacings
+scored 4.3 s later; the heatmap then showed "43 of 141 areas loaded; the rest
+load automatically ... in 21 s" and completed in the next allowance minute,
+about 50 s later. The checkpoints of all three spacings had used most of the
+600-location minute. So on long trips, even with a fresh allowance, the
+heatmap can complete about one minute after the route risk; the page shows
+how much has loaded with a countdown and loads the rest automatically.
 
 An earlier run the same day (about 19:00 UTC) took 61.9 s to score the long
 trip: the weather stage took 6.0 s, 11.6 s and 51.3 s on the three trips'
@@ -243,6 +257,11 @@ inside the requests to the weather service.
 - **First trip of a page.** While the map zooms to the first trip, frames can
   stall for up to about 200 ms (measured 166 to 201 ms) as map content is drawn
   for the first time; later trips stay under 50 ms per frame.
+- **Heatmap on long trips.** The checkpoints come first in the weather
+  allowance, so on a long trip, even with a fresh allowance, the heatmap can
+  complete about one minute after the route risk is scored (measured 2026-12-10:
+  43 of 141 areas at first, the rest about 50 s later). The page shows how
+  many areas have loaded with a countdown and loads the rest automatically.
 - **Weather service response time varies.** In one run the weather service
   answered slowly and the long trip took about a minute to score instead of
   about 10 to 15 seconds (see Measured performance). The app waits for slow
